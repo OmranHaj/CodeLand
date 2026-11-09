@@ -4,7 +4,7 @@ import { getUser } from "../../services/learningHub";
 /**
  * ProtectedRoute component to guard private routes.
  * - Redirects unauthenticated / guest users to /login
- * - Optionally enforces role-based access (student vs parent)
+ * - Optionally enforces role-based access (student vs organization)
  */
 export default function ProtectedRoute({ children, allowedRoles }) {
   const location = useLocation();
@@ -17,12 +17,7 @@ export default function ProtectedRoute({ children, allowedRoles }) {
 
   if (allowedRoles && allowedRoles.length > 0) {
     const rawRole = (user.role || "").toLowerCase();
-    const role =
-      rawRole === "child"
-        ? "student"
-        : rawRole === "superadmin" || rawRole === "super_admin"
-        ? "admin"
-        : rawRole;
+    const role = rawRole === "superadmin" || rawRole === "super_admin" ? "admin" : rawRole;
 
     const normalizedAllowed = allowedRoles.map((r) =>
       r === "superadmin" || r === "super_admin" ? "admin" : r.toLowerCase()
@@ -32,8 +27,8 @@ export default function ProtectedRoute({ children, allowedRoles }) {
       const fallbackTarget =
         role === "admin"
           ? "/admin"
-          : role === "parent"
-          ? "/parent/dashboard"
+          : role === "organization"
+          ? "/organization/dashboard"
           : "/student/dashboard";
 
       return <Navigate to={fallbackTarget} replace />;

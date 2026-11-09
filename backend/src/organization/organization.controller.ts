@@ -30,13 +30,13 @@ export class OrganizationController {
   constructor(private readonly organizationService: OrganizationService) {}
 
   private assertStudent(req: RequestWithUser) {
-    if (req.user.role !== Role.CHILD) {
+    if (req.user.role !== Role.STUDENT) {
       throw new ForbiddenException('Only student accounts can join an organization.');
     }
   }
 
   private assertOrganization(req: RequestWithUser) {
-    if (req.user.role !== Role.PARENT) {
+    if (req.user.role !== Role.ORGANIZATION) {
       throw new ForbiddenException('Only organization accounts can manage join requests.');
     }
   }

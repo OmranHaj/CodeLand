@@ -1255,6 +1255,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .codeBlock {
+    min-height: 0;
+  }
+
   .runtimePanel {
     order: -2;
   }

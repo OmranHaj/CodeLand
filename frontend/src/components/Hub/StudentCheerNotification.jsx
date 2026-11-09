@@ -20,7 +20,7 @@ export default function StudentCheerNotification() {
 
   useEffect(() => {
     fetchCheers();
-    // Poll every 30 seconds for real-time family cheers
+    // Poll every 30 seconds for new cheers from the organization
     const interval = setInterval(fetchCheers, 30000);
     return () => clearInterval(interval);
   }, [fetchCheers]);
@@ -134,7 +134,7 @@ export default function StudentCheerNotification() {
                 gap: "4px",
               }}
             >
-              <Sparkles size={11} /> Cheer Note from {activeCheer.parentName}
+              <Sparkles size={11} /> Cheer Note from {activeCheer.organizationName}
             </span>
             {cheers.length > 1 && (
               <span

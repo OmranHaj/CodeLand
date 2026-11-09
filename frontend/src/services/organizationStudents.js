@@ -1,5 +1,5 @@
 /**
- * Shapes the students returned by GET /parent/children for the organization dashboard and
+ * Shapes the students returned by GET /organization/students for the organization dashboard and
  * monthly report. Every figure comes from the backend; this only fills safe empty defaults.
  */
 

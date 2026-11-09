@@ -2002,7 +2002,7 @@ function writeStoredValue(key, value) {
  */
 export default function ContestStoryArena({ onContestComplete, onProgress, user, contestId, readOnly = false }) {
   const role = (user?.role || "").toLowerCase();
-  const isStudent = role === "student" || role === "child";
+  const isStudent = role === "student";
 
   // ---------------- data from the backend ----------------
   const [problems, setProblems] = useState([]);

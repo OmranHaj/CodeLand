@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import HubLayout from "../../components/Hub/HubLayout";
 
-export default function ParentGuide() {
+export default function OrganizationGuide() {
   const conversationQuestions = [
     {
       prompt: "“Can you show me what your code does when you click that button?”",
@@ -74,7 +74,7 @@ export default function ParentGuide() {
           </p>
         </div>
 
-        <Link to="/parent/dashboard" className="hub-btn ghost">
+        <Link to="/organization/dashboard" className="hub-btn ghost">
           Back to Dashboard <ArrowRight size={14} />
         </Link>
       </div>
@@ -135,7 +135,7 @@ export default function ParentGuide() {
           </div>
         </section>
 
-        {/* Digital Safety & Child Privacy */}
+        {/* Digital Safety & Student Privacy */}
         <aside className="hub-panel" style={{ borderRadius: "18px", padding: "24px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px" }}>
             <Lock size={18} color="#34d399" />

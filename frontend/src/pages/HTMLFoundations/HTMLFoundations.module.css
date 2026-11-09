@@ -1826,7 +1826,7 @@
   }
 
   .lessonArea {
-    min-height: 500px;
+    min-height: 0;
 
     border-right: 0;
   }
@@ -2469,5 +2469,17 @@
   .xpToast {
     top: 82px;
     right: 14px;
+  }
+}
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .hintArea button,
+  .resetButton {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 }

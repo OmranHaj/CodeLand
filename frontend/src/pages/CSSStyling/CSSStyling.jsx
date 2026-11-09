@@ -205,16 +205,30 @@ function getStyleRules(css = "") {
   }
 }
 
-function findStyleRule(css, selector) {
+/** Every rule for the selector, in the order they appear (later rules win, as in the browser). */
+function findStyleRules(css, selector) {
   const expectedSelector = normalizeSelector(selector);
 
-  return getStyleRules(css).find((rule) => {
+  return getStyleRules(css).filter((rule) => {
     const selectors = String(rule.selectorText || "")
       .split(",")
       .map(normalizeSelector);
 
     return selectors.includes(expectedSelector);
   });
+}
+
+/** The value the browser applies: the last of the selector's rules that sets the property. */
+function getAppliedPropertyValue(rules, property) {
+  for (let i = rules.length - 1; i >= 0; i -= 1) {
+    const value = getRulePropertyValue(rules[i], property);
+
+    if (value) {
+      return value;
+    }
+  }
+
+  return "";
 }
 
 function getRulePropertyValue(rule, property) {
@@ -296,9 +310,9 @@ function runCssValidation(css, validation) {
     };
   }
 
-  const rule = findStyleRule(css, validation.selector);
+  const rules = findStyleRules(css, validation.selector);
 
-  if (!rule) {
+  if (!rules.length) {
     return {
       passed: false,
       message: `Add a CSS rule for ${validation.selector}.`,
@@ -306,7 +320,7 @@ function runCssValidation(css, validation) {
   }
 
   if (validation.type === "cssPropertyExists") {
-    const value = getRulePropertyValue(rule, validation.property);
+    const value = getAppliedPropertyValue(rules, validation.property);
 
     return {
       passed: Boolean(value),
@@ -317,7 +331,7 @@ function runCssValidation(css, validation) {
   }
 
   if (validation.type === "cssProperty") {
-    const value = getRulePropertyValue(rule, validation.property);
+    const value = getAppliedPropertyValue(rules, validation.property);
 
     if (!value) {
       return {

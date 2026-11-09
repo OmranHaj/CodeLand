@@ -410,3 +410,11 @@
   flex-wrap: wrap;
   max-width: 100%;
 }
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .camBtn,
+  .speedBtn {
+    min-height: 38px;
+  }
+}

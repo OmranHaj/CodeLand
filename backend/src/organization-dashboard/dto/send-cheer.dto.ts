@@ -3,7 +3,7 @@ import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 export class SendCheerDto {
   @IsString()
   @IsNotEmpty()
-  childId: string;
+  studentId: string;
 
   @IsString()
   @IsNotEmpty()

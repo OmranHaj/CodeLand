@@ -19,15 +19,15 @@ test("only lesson and challenge pages are tracked", () => {
   ]) {
     assert.equal(isTrackedPath(path), true, path);
   }
-  for (const path of ["/student/dashboard", "/settings", "/parent/dashboard", "/challengesX", "/", "/courses"]) {
+  for (const path of ["/student/dashboard", "/settings", "/organization/dashboard", "/challengesX", "/", "/courses"]) {
     assert.equal(isTrackedPath(path), false, path);
   }
 });
 
 test("only real student accounts are tracked", () => {
-  assert.equal(isStudentUser({ role: "CHILD" }), true);
+  assert.equal(isStudentUser({ role: "STUDENT" }), true);
   assert.equal(isStudentUser({ role: "student" }), true);
-  assert.equal(isStudentUser({ role: "PARENT" }), false);
+  assert.equal(isStudentUser({ role: "ORGANIZATION" }), false);
   assert.equal(isStudentUser({ role: "ADMIN" }), false);
   assert.equal(isStudentUser({ role: "student", isDemo: true }), false);
   assert.equal(isStudentUser(null), false);

@@ -8,7 +8,12 @@ export function writeStored(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
   window.dispatchEvent(new Event("codeland:update"));
 }
-export function getUser() { return readStored("codeland_current_user"); }
+/** Account types the site knows; a session saved with any other (e.g. by an older version) must sign in again. */
+const ACCOUNT_TYPES = new Set(["student", "organization", "admin", "superadmin", "super_admin"]);
+export function getUser() {
+  const user = readStored("codeland_current_user");
+  return user && !ACCOUNT_TYPES.has(String(user.role || "").toLowerCase()) ? null : user;
+}
 export function getHomeRoute(user = getUser()) {
   if (!user || user.isDemo) {
     return "/";
@@ -17,10 +22,10 @@ export function getHomeRoute(user = getUser()) {
   if (role === "admin" || role === "superadmin" || role === "super_admin") {
     return "/admin";
   }
-  if (role === "parent") {
-    return "/parent/dashboard";
+  if (role === "organization") {
+    return "/organization/dashboard";
   }
-  if (role === "student" || role === "child") {
+  if (role === "student") {
     return "/student/dashboard";
   }
   return "/";
@@ -32,7 +37,7 @@ export function getProfile(user = getUser()) {
   return { name: typeof stored.name === "string" && stored.name.trim() ? stored.name.trim() : fallbackName, goal: [1, 3, 6].includes(stored.goal) ? stored.goal : 3, reducedMotion: stored.reducedMotion === true };
 }
 export function startPreview(role = "student") {
-  writeStored("codeland_current_user", { id: `preview-${role}`, fullName: role === "parent" ? "Alex Morgan" : "Alex", role, isDemo: true, ...(role === "parent" ? { inviteCode: "DEMO-ONLY" } : {}) });
+  writeStored("codeland_current_user", { id: `preview-${role}`, fullName: role === "organization" ? "Alex Morgan" : "Alex", role, isDemo: true, ...(role === "organization" ? { inviteCode: "DEMO-ONLY" } : {}) });
 }
 export function getSummary(user = getUser()) {
   const id = userKey(user);
@@ -57,39 +62,24 @@ export function getSummary(user = getUser()) {
 }
 export const pathRoute = id => id === "cpp-developer" ? "/student/cpp-world" : id === "python-explorer" ? "/student/python-world" : "/student/world";
 
-export function getParentInviteCode(user = getUser()) {
+export function getOrganizationCode(user = getUser()) {
   if (!user) return null;
   const role = (user.role || "").toLowerCase();
-  if (role !== "parent") return null;
+  if (role !== "organization") return null;
 
-  // Real parent code from backend takes absolute priority
-  if (user.parentCode && user.parentCode !== "DEMO-ONLY") {
-    return user.parentCode;
+  // The real organization code from the backend takes priority
+  if (user.organizationCode && user.organizationCode !== "DEMO-ONLY") {
+    return user.organizationCode;
   }
   if (user.inviteCode && user.inviteCode !== "DEMO-ONLY" && user.inviteCode !== "CL-2026") {
     return user.inviteCode;
   }
-
-  /*
-  // Only check mock users if in mock mode
-  const isMockMode = import.meta.env.VITE_USE_MOCK_API === "true";
-  if (isMockMode) {
-    const mockUsers = readStored("codeland_mock_users", []);
-    const parentInStore = Array.isArray(mockUsers)
-      ? mockUsers.find(u => u.id === user.id || (u.email && u.email.toLowerCase() === user.email?.toLowerCase()))
-      : null;
-
-    if (parentInStore?.inviteCode) {
-      return parentInStore.inviteCode;
-    }
-  }
-  */
 
   // If demo mode
   if (user.isDemo) {
     return "CL-2026";
   }
 
-  return user.parentCode || user.inviteCode || null;
+  return user.organizationCode || user.inviteCode || null;
 }
 

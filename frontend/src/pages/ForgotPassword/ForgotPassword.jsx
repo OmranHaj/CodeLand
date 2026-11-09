@@ -142,7 +142,7 @@ export default function ForgotPassword() {
               <div>
                 <strong>Need help accessing a student account?</strong>
                 <br />
-                Please ask your parent or contact support for assistance.
+                Please contact your organization or support for assistance.
               </div>
             </div>
           </>

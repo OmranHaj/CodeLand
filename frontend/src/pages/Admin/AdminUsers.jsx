@@ -55,7 +55,7 @@ export default function AdminUsers() {
   const [stats, setStats] = useState({
     totalUsers: 0,
     students: 0,
-    parents: 0,
+    organizations: 0,
     superAdmins: 0,
     activeUsers: 0,
     suspendedUsers: 0,
@@ -369,7 +369,7 @@ export default function AdminUsers() {
             <div className={styles.statSubtext}>Active young coders</div>
           </div>
 
-          {/* Parents */}
+          {/* Organizations */}
           <div className={styles.statCard}>
             <div className={styles.statCardHeader}>
               <span>Organizations</span>
@@ -378,7 +378,7 @@ export default function AdminUsers() {
               </div>
             </div>
             <div className={styles.statValue}>
-              {statsLoading ? "..." : stats.parents}
+              {statsLoading ? "..." : stats.organizations}
             </div>
             <div className={styles.statSubtext}>Schools, universities & teachers</div>
           </div>
@@ -448,7 +448,7 @@ export default function AdminUsers() {
             <Search size={16} className={styles.searchIcon} />
             <input
               type="text"
-              placeholder="Search by name, email, or parent code..."
+              placeholder="Search by name, email, or organization code..."
               className={styles.searchInput}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -481,7 +481,7 @@ export default function AdminUsers() {
               >
                 <option value="ALL">All Roles</option>
                 <option value="STUDENT">Students</option>
-                <option value="PARENT">Organizations</option>
+                <option value="ORGANIZATION">Organizations</option>
                 <option value="ADMIN">Super Admins</option>
               </select>
             </div>
@@ -604,7 +604,7 @@ export default function AdminUsers() {
                       .toUpperCase();
 
                     const isStudent = u.role === "STUDENT";
-                    const isParent = u.role === "PARENT";
+                    const isOrganization = u.role === "ORGANIZATION";
                     const isAdminRole = u.role === "SUPER_ADMIN" || u.role === "ADMIN";
                     const isSuspended = u.status === "SUSPENDED";
 
@@ -644,18 +644,18 @@ export default function AdminUsers() {
                             className={`${styles.roleBadge} ${
                               isStudent
                                 ? styles.roleStudent
-                                : isParent
+                                : isOrganization
                                 ? styles.roleParent
                                 : styles.roleAdmin
                             }`}
                           >
                             {isAdminRole && <ShieldCheck size={12} />}
-                            {isParent && <HeartHandshake size={12} />}
+                            {isOrganization && <HeartHandshake size={12} />}
                             {isStudent && <UserRound size={12} />}
                             <span>
                               {isAdminRole
                                 ? "SUPER ADMIN"
-                                : isParent
+                                : isOrganization
                                 ? "ORGANIZATION"
                                 : "STUDENT"}
                             </span>
@@ -908,7 +908,7 @@ export default function AdminUsers() {
                         <div className={styles.infoItem}>
                           <span className={styles.infoLabel}>Role</span>
                           <span className={styles.infoValue}>
-                            {drawerUser.role === "CHILD" ? "STUDENT" : drawerUser.role}
+                            {drawerUser.role}
                           </span>
                         </div>
                         <div className={styles.infoItem}>
@@ -1029,41 +1029,41 @@ export default function AdminUsers() {
                         <span>Organization Membership</span>
                       </div>
 
-                      {drawerUser.parent ? (
+                      {drawerUser.organization ? (
                         <div>
                           <span className={styles.infoLabel}>Organization:</span>
                           <div className={styles.relationCard}>
                             <div>
                               <strong style={{ fontSize: "13px", color: "#fff" }}>
-                                {drawerUser.parent.name || "Organization Account"}
+                                {drawerUser.organization.name || "Organization Account"}
                               </strong>
                               <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                {drawerUser.parent.email} &bull; Code: {drawerUser.parent.parentCode}
+                                {drawerUser.organization.email} &bull; Code: {drawerUser.organization.organizationCode}
                               </div>
                             </div>
                           </div>
                         </div>
-                      ) : drawerUser.children && drawerUser.children.length > 0 ? (
+                      ) : drawerUser.students && drawerUser.students.length > 0 ? (
                         <div>
                           <span className={styles.infoLabel}>
-                            Students ({drawerUser.children.length}):
+                            Students ({drawerUser.students.length}):
                           </span>
-                          {drawerUser.children.map((child) => (
-                            <div key={child.id} className={styles.relationCard}>
+                          {drawerUser.students.map((student) => (
+                            <div key={student.id} className={styles.relationCard}>
                               <div>
                                 <strong style={{ fontSize: "13px", color: "#fff" }}>
-                                  {child.name || "Student"}
+                                  {student.name || "Student"}
                                 </strong>
                                 <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                  {child.email} &bull; {child.totalXp} XP &bull; {child.streakDays}d Streak
+                                  {student.email} &bull; {student.totalXp} XP &bull; {student.streakDays}d Streak
                                 </div>
                               </div>
                               <span
                                 className={`${styles.statusBadge} ${
-                                  child.status === "ACTIVE" ? styles.statusActive : styles.statusSuspended
+                                  student.status === "ACTIVE" ? styles.statusActive : styles.statusSuspended
                                 }`}
                               >
-                                {child.status}
+                                {student.status}
                               </span>
                             </div>
                           ))}
@@ -1268,7 +1268,7 @@ export default function AdminUsers() {
                 <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
                 <span>
                   All existing JWT sessions will be invalidated immediately. Learner progress, XP,
-                  and family relationships will remain securely stored in the database.
+                  and organization links will remain securely stored in the database.
                 </span>
               </div>
 
@@ -1288,7 +1288,7 @@ export default function AdminUsers() {
                 <input
                   id="suspend-reason-input"
                   type="text"
-                  placeholder="e.g. Terms violation, parent request, review..."
+                  placeholder="e.g. Terms violation, organization request, review..."
                   className={styles.searchInput}
                   value={suspendModal.reason}
                   onChange={(e) =>
@@ -1428,7 +1428,7 @@ export default function AdminUsers() {
                   disabled={roleModal.isSubmitting}
                 >
                   <option value="STUDENT">Student</option>
-                  <option value="PARENT">Organization</option>
+                  <option value="ORGANIZATION">Organization</option>
                   <option value="SUPER_ADMIN">Super Admin (Full Platform Access)</option>
                 </select>
               </div>

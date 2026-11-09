@@ -27,7 +27,7 @@ export class AdminUsersService {
     const [
       totalUsers,
       students,
-      parents,
+      organizations,
       superAdmins,
       activeUsers,
       suspendedUsers,
@@ -35,8 +35,8 @@ export class AdminUsersService {
       activeThisWeek,
     ] = await Promise.all([
       this.prisma.user.count(),
-      this.prisma.user.count({ where: { role: Role.CHILD } }),
-      this.prisma.user.count({ where: { role: Role.PARENT } }),
+      this.prisma.user.count({ where: { role: Role.STUDENT } }),
+      this.prisma.user.count({ where: { role: Role.ORGANIZATION } }),
       this.prisma.user.count({ where: { role: Role.ADMIN } }),
       this.prisma.user.count({ where: { status: UserStatus.ACTIVE } }),
       this.prisma.user.count({ where: { status: UserStatus.SUSPENDED } }),
@@ -47,7 +47,7 @@ export class AdminUsersService {
     return {
       totalUsers,
       students,
-      parents,
+      organizations,
       superAdmins,
       activeUsers,
       suspendedUsers,
@@ -72,17 +72,17 @@ export class AdminUsersService {
       where.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { email: { contains: search, mode: 'insensitive' } },
-        { parentCode: { contains: search, mode: 'insensitive' } },
+        { organizationCode: { contains: search, mode: 'insensitive' } },
       ];
     }
 
     // Role filter
     if (query.role && query.role.toUpperCase() !== 'ALL') {
       const roleStr = query.role.toUpperCase();
-      if (roleStr === 'STUDENT' || roleStr === 'CHILD') {
-        where.role = Role.CHILD;
-      } else if (roleStr === 'PARENT') {
-        where.role = Role.PARENT;
+      if (roleStr === 'STUDENT') {
+        where.role = Role.STUDENT;
+      } else if (roleStr === 'ORGANIZATION') {
+        where.role = Role.ORGANIZATION;
       } else if (roleStr === 'ADMIN' || roleStr === 'SUPER_ADMIN' || roleStr === 'SUPERADMIN') {
         where.role = Role.ADMIN;
       }
@@ -120,8 +120,8 @@ export class AdminUsersService {
           totalXp: true,
           streakDays: true,
           lastStreakAt: true,
-          parentCode: true,
-          parentId: true,
+          organizationCode: true,
+          organizationId: true,
           lastActiveAt: true,
           createdAt: true,
           suspendedAt: true,
@@ -157,14 +157,14 @@ export class AdminUsersService {
         id: u.id,
         name: u.name || 'Unnamed User',
         email: u.email,
-        role: u.role === Role.CHILD ? 'STUDENT' : u.role === Role.ADMIN ? 'SUPER_ADMIN' : 'PARENT',
+        role: u.role === Role.STUDENT ? 'STUDENT' : u.role === Role.ADMIN ? 'SUPER_ADMIN' : 'ORGANIZATION',
         dbRole: u.role,
         status: u.status,
         avatar: u.avatar,
         totalXp: u.totalXp,
         streakDays: actualStreak,
-        parentCode: u.parentCode,
-        parentId: u.parentId,
+        organizationCode: u.organizationCode,
+        organizationId: u.organizationId,
         lastActiveAt: u.lastActiveAt,
         createdAt: u.createdAt,
         suspendedAt: u.suspendedAt,
@@ -200,8 +200,8 @@ export class AdminUsersService {
         totalXp: true,
         streakDays: true,
         lastStreakAt: true,
-        parentCode: true,
-        parentId: true,
+        organizationCode: true,
+        organizationId: true,
         lastActiveAt: true,
         createdAt: true,
         updatedAt: true,
@@ -211,15 +211,15 @@ export class AdminUsersService {
         googleId: true,
         githubId: true,
         discordId: true,
-        parent: {
+        organization: {
           select: {
             id: true,
             name: true,
             email: true,
-            parentCode: true,
+            organizationCode: true,
           },
         },
-        children: {
+        students: {
           select: {
             id: true,
             name: true,
@@ -283,7 +283,7 @@ export class AdminUsersService {
     }
     const userActualStreak = userStreakBroken ? 0 : userEffectiveStreak;
 
-    const mappedChildren = (user.children || []).map((c) => {
+    const mappedStudents = (user.students || []).map((c) => {
       const { effectiveStreak, isBroken } = computeEffectiveStreak(
         c.streakDays,
         c.lastStreakAt || c.lastActiveAt,
@@ -304,22 +304,22 @@ export class AdminUsersService {
       id: user.id,
       name: user.name || 'Unnamed User',
       email: user.email,
-      role: user.role === Role.CHILD ? 'STUDENT' : user.role === Role.ADMIN ? 'SUPER_ADMIN' : 'PARENT',
+      role: user.role === Role.STUDENT ? 'STUDENT' : user.role === Role.ADMIN ? 'SUPER_ADMIN' : 'ORGANIZATION',
       dbRole: user.role,
       status: user.status,
       avatar: user.avatar,
       totalXp: user.totalXp,
       streakDays: userActualStreak,
-      parentCode: user.parentCode,
-      parentId: user.parentId,
+      organizationCode: user.organizationCode,
+      organizationId: user.organizationId,
       lastActiveAt: user.lastActiveAt,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       suspendedAt: user.suspendedAt,
       suspendReason: user.suspendReason,
       providerSummary: providers,
-      parent: user.parent,
-      children: mappedChildren,
+      organization: user.organization,
+      students: mappedStudents,
       dailyActivities: user.dailyActivities,
       learningProgress: user.LearningProgress,
     };
@@ -430,7 +430,7 @@ export class AdminUsersService {
     const targetUser = await this.prisma.user.findUnique({
       where: { id: targetUserId },
       include: {
-        children: { select: { id: true } },
+        students: { select: { id: true } },
       },
     });
 
@@ -441,10 +441,10 @@ export class AdminUsersService {
     // Normalize requested role
     let newRole: Role;
     const roleStr = dto.role.toUpperCase();
-    if (roleStr === 'CHILD' || roleStr === 'STUDENT') {
-      newRole = Role.CHILD;
-    } else if (roleStr === 'PARENT') {
-      newRole = Role.PARENT;
+    if (roleStr === 'STUDENT') {
+      newRole = Role.STUDENT;
+    } else if (roleStr === 'ORGANIZATION') {
+      newRole = Role.ORGANIZATION;
     } else if (
       roleStr === 'ADMIN' ||
       roleStr === 'SUPER_ADMIN' ||
@@ -487,19 +487,19 @@ export class AdminUsersService {
       }
     }
 
-    // Parent/Student relationship integrity
-    if (targetUser.role === Role.PARENT && newRole !== Role.PARENT) {
-      if (targetUser.children && targetUser.children.length > 0) {
+    // Organization/student relationship integrity
+    if (targetUser.role === Role.ORGANIZATION && newRole !== Role.ORGANIZATION) {
+      if (targetUser.students && targetUser.students.length > 0) {
         throw new BadRequestException(
-          'Cannot change role: this parent has linked student accounts. Unlink children first.',
+          'Cannot change role: this organization has students. Remove its students first.',
         );
       }
     }
 
-    // Generate parentCode if promoting/changing to PARENT and doesn't have one
-    let newParentCode = targetUser.parentCode;
-    if (newRole === Role.PARENT && !newParentCode) {
-      newParentCode = await this.generateUniqueParentCode();
+    // An account that becomes an organization gets an organization code if it has none
+    let newOrganizationCode = targetUser.organizationCode;
+    if (newRole === Role.ORGANIZATION && !newOrganizationCode) {
+      newOrganizationCode = await this.generateUniqueOrganizationCode();
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -517,8 +517,8 @@ export class AdminUsersService {
         where: { id: targetUserId },
         data: {
           role: newRole,
-          parentCode: newParentCode,
-          parentId: newRole !== Role.CHILD ? null : targetUser.parentId,
+          organizationCode: newOrganizationCode,
+          organizationId: newRole !== Role.STUDENT ? null : targetUser.organizationId,
           tokenVersion: { increment: 1 }, // Invalidates active JWTs!
         },
         select: {
@@ -528,8 +528,8 @@ export class AdminUsersService {
           role: true,
           status: true,
           tokenVersion: true,
-          parentCode: true,
-          parentId: true,
+          organizationCode: true,
+          organizationId: true,
         },
       });
 
@@ -593,9 +593,9 @@ export class AdminUsersService {
   }
 
   /**
-   * Generates a unique 8-character parent code.
+   * Generates a unique 8-character organization code.
    */
-  private async generateUniqueParentCode(maxRetries = 10): Promise<string> {
+  private async generateUniqueOrganizationCode(maxRetries = 10): Promise<string> {
     const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
     const codeLength = 8;
 
@@ -608,7 +608,7 @@ export class AdminUsersService {
 
       const existing = await this.prisma.user.findFirst({
         where: {
-          OR: [{ parentCode: code }, { parentCode: `CL-${code}` }],
+          OR: [{ organizationCode: code }, { organizationCode: `CL-${code}` }],
         },
       });
 

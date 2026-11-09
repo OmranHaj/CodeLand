@@ -4,7 +4,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { AuthModule } from './auth/auth.module.js';
-import { ParentModule } from './parent/parent.module.js';
+import { OrganizationDashboardModule } from './organization-dashboard/organization-dashboard.module.js';
 import { LearningModule } from './learning/learning.module.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { AchievementsModule } from './achievements/achievements.module.js';
@@ -18,7 +18,7 @@ import { GamesModule } from './games/games.module.js';
   imports: [
     PrismaModule,
     AuthModule,
-    ParentModule,
+    OrganizationDashboardModule,
     LearningModule,
     ProfileModule,
     AchievementsModule,

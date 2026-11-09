@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
 
@@ -11,6 +11,7 @@ import {
   Cpu,
   Eye,
   Lightbulb,
+  Loader2,
   LockKeyhole,
   Play,
   RotateCcw,
@@ -31,6 +32,18 @@ import { getLevelContent, recordLessonCompletion, fetchStudentProgress } from ".
 import LessonRobot from "../../components/Learning/LessonRobot";
 import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
 import LessonExplanationPanel from "../../components/Learning/LessonExplanationPanel";
+import AiVerdictCard from "../../components/Learning/AiVerdictCard";
+
+import { submitWithAiJudge } from "../../services/judgeService";
+import { buildSubmitProblemText } from "../../services/lessonSubmission";
+import { newRunToken } from "../../services/javascriptRunner";
+import {
+  checkReactCodeFinishes,
+  compileReact,
+  findRootComponent,
+  loadReactRuntime,
+  reactPreviewDocument,
+} from "../../services/reactRunner";
 import styles from "./ReactNexus.module.css";
 
 const LEVEL_ID = "react-nexus";
@@ -162,41 +175,6 @@ function sanitizeLearningProgress(progress, content) {
 }
 
 /* ====================================================== */
-/* FUTURE REACT RUNNER */
-/* ====================================================== */
-
-/*
-  No React / JSX code is executed in the frontend.
-
-  Later this will connect to the backend runner:
-
-  POST /api/code/run
-
-  {
-    language: "jsx",
-    code,
-    validation
-  }
-*/
-
-async function runReactCode({ code, validation }) {
-  void code;
-  void validation;
-
-  return {
-    connected: false,
-
-    passed: false,
-
-    output: [],
-
-    error: null,
-
-    message: "The CodeLand React runner is not connected yet.",
-  };
-}
-
-/* ====================================================== */
 /* MAIN PAGE */
 /* ====================================================== */
 
@@ -250,6 +228,15 @@ function ReactNexus() {
   const [hintIndex, setHintIndex] = useState(-1);
 
   const [running, setRunning] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+
+  const [aiVerdict, setAiVerdict] = useState(null);
+
+  // The last preview run: the iframe document and the token its console messages carry.
+  const [previewRun, setPreviewRun] = useState(null);
+
+  const previewFrameRef = useRef(null);
 
   const [levelComplete, setLevelComplete] = useState(false);
 
@@ -433,21 +420,7 @@ function ReactNexus() {
     return learningProgress.completedChallengeIds.includes(unit.id);
   };
 
-  const runnerAvailable = Boolean(content?.execution?.enabled);
-
-  /*
-    Because the backend runner is not ready,
-    all units stay browseable during frontend development.
-
-    When execution.enabled becomes true,
-    sequential locking automatically becomes active.
-  */
-
   const isUnlocked = (unitIndex) => {
-    if (!runnerAvailable) {
-      return true;
-    }
-
     if (unitIndex === 0) {
       return true;
     }
@@ -527,11 +500,6 @@ function ReactNexus() {
       ? mission?.hints || []
       : activeUnit?.data?.hints || [];
 
-  const validation =
-    activeUnit?.kind === "lesson"
-      ? mission?.validation
-      : activeUnit?.data?.validation || [];
-
   /* ==================================================== */
   /* LOAD DRAFT */
   /* ==================================================== */
@@ -548,6 +516,10 @@ function ReactNexus() {
     setConsoleLines([]);
 
     setResult(null);
+
+    setAiVerdict(null);
+
+    setPreviewRun(null);
 
     setHintIndex(-1);
 
@@ -719,7 +691,7 @@ function ReactNexus() {
   /* ==================================================== */
 
   const handleRunCode = async () => {
-    if (!activeUnit || running) {
+    if (!activeUnit || running || submitting) {
       return;
     }
 
@@ -729,78 +701,101 @@ function ReactNexus() {
 
     setConsoleLines([]);
 
-    setLabTab("console");
+    const fail = (text, message) => {
+      setLabTab("console");
+      setConsoleLines([{ type: "error", text }]);
+      setResult({ type: "error", message });
+    };
 
     try {
-      const response = await runReactCode({
-        code: editorCode,
+      const root = findRootComponent(editorCode);
 
-        validation,
-      });
-
-      if (!response.connected) {
-        setConsoleLines([
-          {
-            type: "system",
-
-            text: "CodeLand React Runner",
-          },
-
-          {
-            type: "muted",
-
-            text: "JSX execution service is not connected yet.",
-          },
-
-          {
-            type: "muted",
-
-            text: "Your React code is saved and ready for the backend runner.",
-          },
-        ]);
-
-        setResult({
-          type: "offline",
-
-          passed: false,
-
-          message: response.message,
-        });
-
+      if (!root) {
+        fail(
+          "No component found. A component is a function whose name starts with a capital letter.",
+          "Write a component to render.",
+        );
         return;
       }
 
-      const output = Array.isArray(response.output) ? response.output : [];
+      let compiled;
 
-      setConsoleLines(
-        output.map((line) => ({
-          type: "output",
-
-          text: String(line),
-        })),
-      );
-
-      if (response.error) {
-        setConsoleLines((current) => [
-          ...current,
-
-          {
-            type: "error",
-
-            text: response.error,
-          },
-        ]);
+      try {
+        compiled = await compileReact(editorCode);
+      } catch (error) {
+        fail(`SyntaxError: ${error.message}`, "Your JSX has a syntax error.");
+        return;
       }
 
-      if (response.passed) {
-        setResult({
-          type: "success",
+      const stopped = await checkReactCodeFinishes(compiled, root);
 
-          passed: true,
+      if (stopped) {
+        fail(stopped, "Your component never finished rendering.");
+        return;
+      }
 
-          message: "React mission complete!",
-        });
+      const runtime = await loadReactRuntime();
+      const token = newRunToken();
 
+      setPreviewRun({ token, doc: reactPreviewDocument({ runtime, compiled, root, token }) });
+      setLabTab("preview");
+      setResult({
+        type: "info",
+        message: `Showing <${root} /> in the Preview. Try it, then press Submit to check it.`,
+      });
+    } catch (error) {
+      fail(error?.message || "Unable to run your component.", "Unable to run your component.");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  /* Console output of a preview run, sent by the preview iframe. */
+  useEffect(() => {
+    if (!previewRun) {
+      return undefined;
+    }
+
+    const onMessage = (event) => {
+      if (event.source !== previewFrameRef.current?.contentWindow) return;
+      if (event.data?.codelandRun !== previewRun.token) return;
+
+      setConsoleLines((current) =>
+        current.length >= 200
+          ? current
+          : [...current, { type: event.data.type === "error" ? "error" : "output", text: String(event.data.text ?? "") }],
+      );
+    };
+
+    window.addEventListener("message", onMessage);
+
+    return () => window.removeEventListener("message", onMessage);
+  }, [previewRun]);
+
+  /* ==================================================== */
+  /* AI SUBMIT */
+  /* ==================================================== */
+
+  const handleSubmitCode = async () => {
+    if (!activeUnit || submitting || running) {
+      return;
+    }
+
+    setSubmitting(true);
+
+    setAiVerdict(null);
+
+    try {
+      const response = await submitWithAiJudge({
+        problemText: buildSubmitProblemText(activeUnit, "React Nexus", { language: "React (JSX)" }),
+        studentCode: editorCode,
+        lessonId: activeUnit.id,
+        levelId: LEVEL_ID,
+      });
+
+      setAiVerdict(response);
+
+      if (response.verdict === "Accepted") {
         triggerRobotReaction("happy");
 
         setFeedbackEffect((current) => ({
@@ -810,14 +805,6 @@ function ReactNexus() {
 
         completeUnit(activeUnit);
       } else {
-        setResult({
-          type: "error",
-
-          passed: false,
-
-          message: response.message || "Your React code needs another look.",
-        });
-
         triggerRobotReaction("sad");
 
         setFeedbackEffect((current) => ({
@@ -826,25 +813,15 @@ function ReactNexus() {
         }));
       }
     } catch (error) {
-      setConsoleLines([
-        {
-          type: "error",
-
-          text: error?.message || "Unable to reach the React runner.",
-        },
-      ]);
-
-      setResult({
-        type: "error",
-
-        passed: false,
-
-        message: "Unable to run React code.",
+      setAiVerdict({
+        verdict: "Run Time Error",
+        failed_scenario: error?.message || "Failed to reach AI Judge service",
+        feedback_ar: "تعذر الاتصال بخدمة التحقق الذكية (AI Judge). تأكد من تشغيل الخادم ثم أعد المحاولة.",
       });
 
       triggerRobotReaction("sad");
     } finally {
-      setRunning(false);
+      setSubmitting(false);
     }
   };
 
@@ -897,9 +874,7 @@ function ReactNexus() {
       ? "Excellent! Your React component passed the mission."
       : robotReaction.type === "sad"
         ? "Almost there. Check your JSX and try again."
-        : runnerAvailable
-          ? "Build your component, then run it when you're ready."
-          : "React Nexus is ready. The JSX runner comes with the backend.";
+        : "Run your component to see it, then Submit it to be checked.";
 
   /* ==================================================== */
   /* LINE NUMBERS */
@@ -1293,24 +1268,6 @@ function ReactNexus() {
                   </div>
                 )}
 
-                {/* RUNNER */}
-
-                {!runnerAvailable && (
-                  <div className={styles.runnerNotice}>
-                    <Terminal size={17} />
-
-                    <div>
-                      <strong>JSX Runner Offline</strong>
-
-                      <p>
-                        You can build and save your React components now.
-                        Rendering and automated tests will be connected through
-                        the backend runner.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
                 {/* HINT */}
 
                 <div className={styles.hintArea}>
@@ -1344,16 +1301,9 @@ function ReactNexus() {
               <strong>Nexus Runtime</strong>
             </div>
 
-            <div
-              className={
-                runnerAvailable
-                  ? styles.runnerStatusOnline
-                  : styles.runnerStatusOffline
-              }
-            >
+            <div className={styles.runnerStatusOnline}>
               <i />
-
-              {runnerAvailable ? "Runner Online" : "Runner Offline"}
+              Runner Online
             </div>
 
             <button
@@ -1472,20 +1422,30 @@ function ReactNexus() {
                   <span>react.preview</span>
                 </div>
 
-                <div className={styles.previewBody}>
-                  <div className={styles.previewOrb}>
-                    <Cpu size={30} />
+                {previewRun ? (
+                  // allow-scripts without allow-same-origin: the component cannot reach this page,
+                  // its storage or the login token.
+                  <iframe
+                    key={previewRun.token}
+                    ref={previewFrameRef}
+                    className={styles.previewFrame}
+                    title="React component preview"
+                    sandbox="allow-scripts"
+                    srcDoc={previewRun.doc}
+                  />
+                ) : (
+                  <div className={styles.previewBody}>
+                    <div className={styles.previewOrb}>
+                      <Cpu size={30} />
+                    </div>
+
+                    <span>LIVE REACT PREVIEW</span>
+
+                    <h3>Your component appears here</h3>
+
+                    <p>Press Run to render your component and try it.</p>
                   </div>
-
-                  <span>LIVE REACT PREVIEW</span>
-
-                  <h3>JSX rendering comes next</h3>
-
-                  <p>
-                    Your component preview will render here once the backend
-                    React runner is connected.
-                  </p>
-                </div>
+                )}
               </div>
             )}
           </div>
@@ -1497,14 +1457,14 @@ function ReactNexus() {
               className={`${styles.result} ${
                 result.type === "success"
                   ? styles.resultSuccess
-                  : result.type === "offline"
+                  : result.type === "info"
                     ? styles.resultOffline
                     : styles.resultError
               }`}
             >
               {result.type === "success" ? (
                 <CheckCircle2 size={17} />
-              ) : result.type === "offline" ? (
+              ) : result.type === "info" ? (
                 <Terminal size={17} />
               ) : (
                 <XCircle size={17} />
@@ -1512,9 +1472,9 @@ function ReactNexus() {
 
               <div>
                 <strong>
-                  {result.type === "offline"
-                    ? "Runner not connected"
-                    : result.passed
+                  {result.type === "info"
+                    ? "Component rendered"
+                    : result.type === "success"
                       ? "Mission complete"
                       : "Check your JSX"}
                 </strong>
@@ -1523,6 +1483,8 @@ function ReactNexus() {
               </div>
             </div>
           )}
+
+          <AiVerdictCard verdict={aiVerdict} onClose={() => setAiVerdict(null)} />
 
           {/* FOOTER */}
 
@@ -1533,27 +1495,40 @@ function ReactNexus() {
               <strong>{activeUnit?.data?.xp || 0} XP</strong>
             </div>
 
-            {isCompleted(activeUnit) ? (
-              <button
-                type="button"
-                className={styles.continueButton}
-                onClick={handleContinue}
-              >
-                Continue
-                <ChevronRight size={15} />
-              </button>
-            ) : (
+            <div className={styles.footerActions}>
               <button
                 type="button"
                 className={styles.runButton}
-                disabled={running}
+                disabled={running || submitting}
                 onClick={handleRunCode}
               >
-                <Play size={15} fill="currentColor" />
+                {running ? <Loader2 size={15} className={styles.spin} /> : <Play size={15} fill="currentColor" />}
 
-                {running ? "Running..." : "Run Component"}
+                {running ? "Running..." : "Run"}
               </button>
-            )}
+
+              {isCompleted(activeUnit) ? (
+                <button
+                  type="button"
+                  className={styles.continueButton}
+                  onClick={handleContinue}
+                >
+                  Continue
+                  <ChevronRight size={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.submitButton}
+                  disabled={running || submitting}
+                  onClick={handleSubmitCode}
+                >
+                  {submitting ? <Loader2 size={15} className={styles.spin} /> : <CheckCircle2 size={15} />}
+
+                  {submitting ? "Submitting..." : "Submit"}
+                </button>
+              )}
+            </div>
           </div>
         </section>
       </section>

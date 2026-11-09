@@ -23,11 +23,13 @@ import HubLayout from "../../components/Hub/HubLayout";
 import OrganizationJoinCard from "../../components/Hub/OrganizationJoinCard";
 import ChangePasswordCard from "../../components/Hub/ChangePasswordCard";
 import {
-  getParentInviteCode,
+  getOrganizationCode,
   getSummary,
   getUser,
 } from "../../services/learningHub";
 import soundEngine from "../../services/soundEngine";
+import { fetchStudentProgress } from "../../services/learningContentService";
+import { summarizeProgress } from "../../services/progressSummary";
 import {
   getProfile as fetchBackendProfile,
   updateProfile as saveBackendProfile,
@@ -159,6 +161,8 @@ function PassportHolo3D({ themeColor = "#8b5cf6", reducedMotion = false }) {
 export default function Settings() {
   const [user, setUser] = useState(getUser);
   const summary = useMemo(() => getSummary(user), [user]);
+  // The server's totals (same as the dashboard); the browser's own record is only a fallback.
+  const [serverTotals, setServerTotals] = useState(null);
   const containerRef = useRef(null);
 
   const [form, setForm] = useState({
@@ -198,7 +202,7 @@ export default function Settings() {
             ...prev,
             ...profile,
             fullName: profile.name,
-            inviteCode: profile.parentCode,
+            inviteCode: profile.organizationCode,
           }));
 
           soundEngine.setSfxEnabled(profile.soundEffects !== false);
@@ -243,14 +247,14 @@ export default function Settings() {
     return () => ctx.revert();
   }, []);
 
-  // Login stores the role as the server sends it ("PARENT", "CHILD", "ADMIN"), so compare in lowercase.
+  // Login stores the role as the server sends it ("ORGANIZATION", "STUDENT", "ADMIN"), so compare in lowercase.
   const role = String(user?.role || "").toLowerCase();
-  const isOrganization = role === "parent";
-  const isStudent = role === "student" || role === "child";
+  const isOrganization = role === "organization";
+  const isStudent = role === "student";
   const isAdmin = role === "admin" || role === "superadmin" || role === "super_admin";
 
   const inviteCode = isOrganization
-      ? user?.parentCode || user?.inviteCode || getParentInviteCode(user) || null
+      ? user?.organizationCode || user?.inviteCode || getOrganizationCode(user) || null
       : null;
 
   const handleCopyInviteCode = async () => {
@@ -332,7 +336,7 @@ export default function Settings() {
           ...prev,
           ...updated,
           fullName: updated.name,
-          inviteCode: updated.parentCode,
+          inviteCode: updated.organizationCode,
         }));
       }
 
@@ -350,13 +354,32 @@ export default function Settings() {
     }
   };
 
+  useEffect(() => {
+    if (!isStudent) return undefined;
+    let active = true;
+    fetchStudentProgress()
+      .then((res) => {
+        if (active && res) setServerTotals(summarizeProgress(res));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isStudent]);
+
+  const totals = serverTotals || {
+    totalXp: summary.xp || 0,
+    lessons: summary.lessons || 0,
+    challenges: summary.challenges || 0,
+  };
+
   const rankTitle = isOrganization
       ? "Organization Lead"
       : isAdmin
       ? "Platform Administrator"
-      : summary.xp >= 300
+      : totals.totalXp >= 300
       ? "Grand Architect · Level 4"
-      : summary.xp >= 150
+      : totals.totalXp >= 150
       ? "Cyber Operative · Level 2"
       : "Novice Explorer · Level 1";
 
@@ -615,8 +638,8 @@ export default function Settings() {
 
           {/* ORGANIZATION CODE (ORGANIZATION ONLY) */}
           {isOrganization && inviteCode && (
-            <div className="hub-family-card">
-              <div className="hub-family-header">
+            <div className="hub-panel-card">
+              <div className="hub-panel-header">
                 <Users size={22} color="#a78bfa" />
                 <div>
                   <strong style={{ fontSize: "15px", color: "#f8fafc" }}>
@@ -635,7 +658,7 @@ export default function Settings() {
                 </div>
               </div>
 
-              <div className="hub-family-code-box">
+              <div className="hub-code-box">
                 <code>{inviteCode}</code>
                 <button
                   type="button"
@@ -743,15 +766,15 @@ export default function Settings() {
             {isStudent && (
             <div className="hub-passport-stats">
               <div className="hub-passport-stat">
-                <strong>{summary.xp || 0}</strong>
+                <strong>{totals.totalXp}</strong>
                 <span>TOTAL XP</span>
               </div>
               <div className="hub-passport-stat">
-                <strong>{summary.lessons || 0}</strong>
+                <strong>{totals.lessons}</strong>
                 <span>LESSONS</span>
               </div>
               <div className="hub-passport-stat">
-                <strong>{summary.challenges || 0}</strong>
+                <strong>{totals.challenges}</strong>
                 <span>CHALLENGES</span>
               </div>
             </div>

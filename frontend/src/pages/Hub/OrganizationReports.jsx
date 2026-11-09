@@ -13,12 +13,12 @@ import {
 import HubLayout from "../../components/Hub/HubLayout";
 import { getUser, writeStored } from "../../services/learningHub";
 import { toDashboardStudents, STANDING_COLORS } from "../../services/organizationStudents";
-import { getParentChildren } from "../../services/parentService";
+import { getOrganizationStudents } from "../../services/organizationDashboardService";
 import { apiRequest } from "../../services/api";
 
-export default function ParentReports() {
+export default function OrganizationReports() {
   const [user, setUser] = useState(getUser);
-  const [realChildren, setRealChildren] = useState([]);
+  const [realStudents, setRealStudents] = useState([]);
   const [copyStatus, setCopyStatus] = useState("");
 
   useEffect(() => {
@@ -32,9 +32,9 @@ export default function ParentReports() {
             const updated = {
               ...getUser(),
               ...profile,
-              role: rawRole === "child" ? "student" : rawRole,
-              parentCode: profile.parentCode,
-              inviteCode: profile.parentCode || profile.inviteCode,
+              role: rawRole,
+              organizationCode: profile.organizationCode,
+              inviteCode: profile.organizationCode || profile.inviteCode,
               fullName: profile.name || profile.fullName,
             };
             writeStored("codeland_current_user", updated);
@@ -47,16 +47,16 @@ export default function ParentReports() {
     }
     syncUser();
 
-    async function loadChildren() {
-      const data = await getParentChildren();
+    async function loadStudents() {
+      const data = await getOrganizationStudents();
       if (Array.isArray(data) && data.length > 0) {
-        setRealChildren(data);
+        setRealStudents(data);
       }
     }
-    loadChildren();
+    loadStudents();
   }, []);
 
-  const inviteCode = user?.parentCode || user?.inviteCode || "";
+  const inviteCode = user?.organizationCode || user?.inviteCode || "";
 
   const handleCopyCode = async () => {
     if (!inviteCode) return;
@@ -70,19 +70,19 @@ export default function ParentReports() {
   };
 
   // Students linked to this organization, with figures computed by the backend from real activity
-  const children = useMemo(() => toDashboardStudents(realChildren), [realChildren]);
+  const students = useMemo(() => toDashboardStudents(realStudents), [realStudents]);
 
-  const [selectedChildId, setSelectedChildId] = useState(children[0]?.id);
+  const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id);
 
   useEffect(() => {
-    if (children.length > 0 && !children.some((c) => c.id === selectedChildId)) {
-      setSelectedChildId(children[0]?.id);
+    if (students.length > 0 && !students.some((c) => c.id === selectedStudentId)) {
+      setSelectedStudentId(students[0]?.id);
     }
-  }, [children, selectedChildId]);
+  }, [students, selectedStudentId]);
 
-  const selectedChild = useMemo(() => {
-    return children.find((c) => c.id === selectedChildId) || children[0] || null;
-  }, [children, selectedChildId]);
+  const selectedStudent = useMemo(() => {
+    return students.find((c) => c.id === selectedStudentId) || students[0] || null;
+  }, [students, selectedStudentId]);
 
   const handlePrint = () => {
     window.print();
@@ -102,7 +102,7 @@ export default function ParentReports() {
           </p>
         </div>
 
-        {selectedChild && (
+        {selectedStudent && (
           <div style={{ display: "flex", gap: "10px" }}>
             <button className="hub-btn primary" onClick={handlePrint}>
               <Printer size={15} /> Print / Export Official Report
@@ -111,7 +111,7 @@ export default function ParentReports() {
         )}
       </div>
 
-      {!selectedChild ? (
+      {!selectedStudent ? (
         <div
           style={{
             textAlign: "center",
@@ -186,7 +186,7 @@ export default function ParentReports() {
 
           <div>
             <Link
-              to="/parent/dashboard"
+              to="/organization/dashboard"
               className="hub-btn primary"
               style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "8px" }}
             >
@@ -196,8 +196,8 @@ export default function ParentReports() {
         </div>
       ) : (
         <>
-          {/* Child Selector Tabs */}
-          {children.length > 1 && (
+          {/* Student Selector Tabs */}
+          {students.length > 1 && (
             <div
               style={{
                 display: "flex",
@@ -214,12 +214,12 @@ export default function ParentReports() {
               <span style={{ fontSize: "11px", fontWeight: "700", color: "#64748b", textTransform: "uppercase", letterSpacing: "1px" }}>
                 Select Student:
               </span>
-              {children.map((child) => {
-                const isSelected = child.id === selectedChild?.id;
+              {students.map((student) => {
+                const isSelected = student.id === selectedStudent?.id;
                 return (
                   <button
-                    key={child.id}
-                    onClick={() => setSelectedChildId(child.id)}
+                    key={student.id}
+                    onClick={() => setSelectedStudentId(student.id)}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -239,7 +239,7 @@ export default function ParentReports() {
                         width: "20px",
                         height: "20px",
                         borderRadius: "6px",
-                        background: child.themeColor || "#6366f1",
+                        background: student.themeColor || "#6366f1",
                         color: "white",
                         display: "grid",
                         placeItems: "center",
@@ -247,9 +247,9 @@ export default function ParentReports() {
                         fontWeight: "700"
                       }}
                     >
-                      {child.avatar || "S"}
+                      {student.avatar || "S"}
                     </span>
-                    <span>{child.fullName}</span>
+                    <span>{student.fullName}</span>
                   </button>
                 );
               })}
@@ -287,12 +287,12 @@ export default function ParentReports() {
               </span>
             </div>
             <h2 style={{ fontSize: "24px", color: "#f8fafc", margin: "6px 0 4px 0" }}>
-              Monthly Evaluation for {selectedChild.fullName || "Student"}
+              Monthly Evaluation for {selectedStudent.fullName || "Student"}
             </h2>
             <p style={{ margin: 0, fontSize: "12px", color: "#94a3b8" }}>
-              Period: Past 30 Days · Active on {selectedChild.activeDays} of 30 days · Standing:{" "}
-              <strong style={{ color: STANDING_COLORS[selectedChild.standing.tone] || "#94a3b8" }}>
-                {selectedChild.standing.label}
+              Period: Past 30 Days · Active on {selectedStudent.activeDays} of 30 days · Standing:{" "}
+              <strong style={{ color: STANDING_COLORS[selectedStudent.standing.tone] || "#94a3b8" }}>
+                {selectedStudent.standing.label}
               </strong>
             </p>
           </div>
@@ -310,7 +310,7 @@ export default function ParentReports() {
               Overall Accuracy
             </span>
             <strong style={{ fontSize: "22px", color: "#34d399" }}>
-              {selectedChild.quizMetrics?.accuracy ?? 0}%
+              {selectedStudent.quizMetrics?.accuracy ?? 0}%
             </strong>
           </div>
         </div>
@@ -329,10 +329,10 @@ export default function ParentReports() {
               Study Time
             </span>
             <strong style={{ fontSize: "22px", color: "#38bdf8" }}>
-              {selectedChild.monthlyHours ?? 0} Hours
+              {selectedStudent.monthlyHours ?? 0} Hours
             </strong>
             <span style={{ fontSize: "10px", color: "#64748b", display: "block", marginTop: "4px" }}>
-              Target: {(selectedChild.weeklyGoalHours ?? 6) * 4} hrs/month
+              Target: {(selectedStudent.weeklyGoalHours ?? 6) * 4} hrs/month
             </span>
           </div>
 
@@ -341,7 +341,7 @@ export default function ParentReports() {
               Active Streak
             </span>
             <strong style={{ fontSize: "22px", color: "#f59e0b" }}>
-              {selectedChild.streakDays ?? 0} {selectedChild.streakDays === 1 ? "Day" : "Days"} 🔥
+              {selectedStudent.streakDays ?? 0} {selectedStudent.streakDays === 1 ? "Day" : "Days"} 🔥
             </strong>
             <span style={{ fontSize: "10px", color: "#64748b", display: "block", marginTop: "4px" }}>
               Continuous daily sessions
@@ -353,10 +353,10 @@ export default function ParentReports() {
               Challenges Solved
             </span>
             <strong style={{ fontSize: "22px", color: "#34d399" }}>
-              {selectedChild.quizMetrics?.challengesSolved ?? 0} Passed
+              {selectedStudent.quizMetrics?.challengesSolved ?? 0} Passed
             </strong>
             <span style={{ fontSize: "10px", color: "#64748b", display: "block", marginTop: "4px" }}>
-              out of {selectedChild.quizMetrics?.totalQuizzesTaken ?? 0} challenges attempted
+              out of {selectedStudent.quizMetrics?.totalQuizzesTaken ?? 0} challenges attempted
             </span>
           </div>
 
@@ -365,10 +365,10 @@ export default function ParentReports() {
               Experience Earned
             </span>
             <strong style={{ fontSize: "22px", color: "#c084fc" }}>
-              {(selectedChild.totalXp ?? 0).toLocaleString()} XP
+              {(selectedStudent.totalXp ?? 0).toLocaleString()} XP
             </strong>
             <span style={{ fontSize: "10px", color: "#64748b", display: "block", marginTop: "4px" }}>
-              Level {selectedChild.level ?? 1} · {selectedChild.rankTitle || "Novice Explorer"}
+              Level {selectedStudent.level ?? 1} · {selectedStudent.rankTitle || "Novice Explorer"}
             </span>
           </div>
         </div>
@@ -391,30 +391,30 @@ export default function ParentReports() {
               </strong>
             </div>
             <span style={{ fontSize: "11px", padding: "4px 10px", borderRadius: "6px", background: "rgba(16, 185, 129, 0.15)", color: "#34d399", fontWeight: "700" }}>
-              {selectedChild.loadZone || "NO ACTIVITY YET"}
+              {selectedStudent.loadZone || "NO ACTIVITY YET"}
             </span>
           </div>
 
           <p style={{ margin: "0 0 14px 0", fontSize: "12px", color: "#94a3b8", lineHeight: "1.6" }}>
-            {selectedChild.activeDays > 0 ? (
+            {selectedStudent.activeDays > 0 ? (
               <>
-                {selectedChild.fullName || "Your student"} averaged{" "}
-                <strong>~{selectedChild.avgMinutesPerActiveDay} minutes per active day</strong> and about{" "}
-                <strong>{selectedChild.avgWeeklyHours} hours per week</strong> over the last 30 days. Time counts
+                {selectedStudent.fullName || "Your student"} averaged{" "}
+                <strong>~{selectedStudent.avgMinutesPerActiveDay} minutes per active day</strong> and about{" "}
+                <strong>{selectedStudent.avgWeeklyHours} hours per week</strong> over the last 30 days. Time counts
                 only while a lesson or challenge page is open and in use.
               </>
             ) : (
-              <>{selectedChild.fullName || "Your student"} has no learning activity in the last 30 days yet.</>
+              <>{selectedStudent.fullName || "Your student"} has no learning activity in the last 30 days yet.</>
             )}
           </p>
 
           <div style={{ height: "10px", background: "#0d1324", borderRadius: "5px", overflow: "hidden", display: "flex" }}>
             <div
               style={{
-                width: `${Math.min(100, Math.round(((selectedChild.avgWeeklyHours || 0) / 15) * 100))}%`,
+                width: `${Math.min(100, Math.round(((selectedStudent.avgWeeklyHours || 0) / 15) * 100))}%`,
                 background: "linear-gradient(90deg, #38bdf8, #818cf8)",
               }}
-              title={`About ${selectedChild.avgWeeklyHours || 0} hrs/week`}
+              title={`About ${selectedStudent.avgWeeklyHours || 0} hrs/week`}
             />
           </div>
 
@@ -430,7 +430,7 @@ export default function ParentReports() {
           Subject Competency Breakdown
         </h3>
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          {(selectedChild.subjectMastery || []).map((subj) => (
+          {(selectedStudent.subjectMastery || []).map((subj) => (
             <div
               key={subj.id}
               style={{

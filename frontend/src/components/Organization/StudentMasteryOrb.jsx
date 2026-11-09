@@ -94,9 +94,9 @@ function CrystalCore({ color = "#10b981" }) {
   );
 }
 
-export default function ParentMasteryOrb({
+export default function StudentMasteryOrb({
   color = "#10b981",
-  childName = "Explorer",
+  studentName = "Explorer",
   rankTitle = "Master Algorithmist",
   level = 8
 }) {

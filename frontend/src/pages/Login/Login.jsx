@@ -20,6 +20,11 @@ import { loginUser, loginWithGoogle, loginWithGithub, loginWithDiscord } from ".
 
 import styles from "./Login.module.css";
 import { getHomeRoute, startPreview } from "../../services/learningHub";
+import { fetchStudentProgress } from "../../services/learningContentService";
+import { hasStarted } from "../../services/progressSummary";
+
+/** Asks the server whether this student already has progress (the chosen path is only kept in the browser). */
+const hasStartedLearning = () => fetchStudentProgress().then(hasStarted, () => false);
 
 function Login() {
   const navigate = useNavigate();
@@ -66,9 +71,9 @@ function Login() {
   /* REDIRECT HANDLER */
   /* ====================================================== */
 
-  const handleAuthSuccess = (data) => {
+  const handleAuthSuccess = async (data) => {
     const rawRole = (data?.user?.role || "").toLowerCase();
-    const role = rawRole === "child" ? "student" : rawRole;
+    const role = rawRole;
     localStorage.setItem("codeland_current_user", JSON.stringify(data.user));
     const fromPath = location.state?.from?.pathname;
 
@@ -83,13 +88,13 @@ function Login() {
     }
 
     /*
-      Parent account
+      Organization account
     */
-    if (role === "parent") {
+    if (role === "organization") {
       const target =
         fromPath && !fromPath.startsWith("/student") && !fromPath.startsWith("/admin")
           ? fromPath
-          : "/parent/dashboard";
+          : "/organization/dashboard";
 
       navigate(target, {
         replace: true,
@@ -101,7 +106,7 @@ function Login() {
       Student account
     */
     if (role === "student") {
-      if (fromPath && !fromPath.startsWith("/parent") && !fromPath.startsWith("/admin")) {
+      if (fromPath && !fromPath.startsWith("/organization") && !fromPath.startsWith("/admin")) {
         navigate(fromPath, {
           replace: true,
         });
@@ -112,7 +117,8 @@ function Login() {
         `codeland_active_path_${data.user.id}`,
       );
 
-      if (activePath) {
+      // A student who already started learning (on any device) goes straight to the dashboard.
+      if (activePath || (await hasStartedLearning())) {
         navigate("/student/dashboard", {
           replace: true,
         });

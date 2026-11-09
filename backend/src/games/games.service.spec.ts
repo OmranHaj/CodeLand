@@ -12,7 +12,7 @@ describe('GamesService', () => {
   let verifier: { verify: ReturnType<typeof vi.fn> };
   let learning: { grantAchievement: ReturnType<typeof vi.fn>; recordActivityAndStreak: ReturnType<typeof vi.fn> };
 
-  const student = { id: 'stu-1', role: 'CHILD' };
+  const student = { id: 'stu-1', role: 'STUDENT' };
   const admin = { id: 'adm-1', role: 'ADMIN' };
 
   beforeEach(() => {

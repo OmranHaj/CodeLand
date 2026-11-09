@@ -318,7 +318,7 @@
 }
 
 .heading h1,
-.parentHeading h1 {
+.organizationHeading h1 {
   margin: 0 0 10px;
 
   color: #ffffff;
@@ -340,7 +340,7 @@
 }
 
 .heading p,
-.parentHeading p {
+.organizationHeading p {
   max-width: 480px;
 
   margin: 0;
@@ -580,7 +580,7 @@
 }
 
 /* ====================================================== */
-/* PARENT / STUDENT FORM */
+/* ORGANIZATION / STUDENT FORM */
 /* ====================================================== */
 
 .changeTypeButton {
@@ -616,11 +616,11 @@
   transform: translateX(-2px);
 }
 
-.parentHeading {
+.organizationHeading {
   margin-bottom: 20px;
 }
 
-.parentHeading h1 {
+.organizationHeading h1 {
   font-size: 34px;
 }
 
@@ -720,20 +720,6 @@
 }
 
 /* ====================================================== */
-/* STUDENT PARENT CODE */
-/* ====================================================== */
-
-.codeHint {
-  margin: -5px 0 0;
-
-  color: #65748a;
-
-  font-size: 11px;
-
-  line-height: 1.4;
-}
-
-/* ====================================================== */
 /* ERROR MESSAGE */
 /* ====================================================== */
 
@@ -749,69 +735,6 @@
 
   font-size: 12px;
   line-height: 1.5;
-}
-
-/* ====================================================== */
-/* VERIFIED PARENT CODE */
-/* ====================================================== */
-
-.verifiedCode {
-  display: flex;
-  align-items: center;
-
-  gap: 11px;
-
-  margin-bottom: 18px;
-
-  padding: 11px 13px;
-
-  border: 1px solid rgba(52, 211, 153, 0.2);
-  border-radius: 11px;
-
-  background: rgba(52, 211, 153, 0.06);
-
-  box-shadow: inset 0 0 25px rgba(52, 211, 153, 0.015);
-}
-
-.verifiedIcon {
-  width: 30px;
-  height: 30px;
-
-  flex-shrink: 0;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  border-radius: 50%;
-
-  color: #ffffff;
-
-  background: linear-gradient(135deg, #22c55e, #14b8a6);
-
-  box-shadow: 0 6px 18px rgba(34, 197, 94, 0.15);
-}
-
-.verifiedInfo {
-  display: flex;
-  flex-direction: column;
-
-  gap: 2px;
-}
-
-.verifiedInfo span {
-  color: #8fa09b;
-
-  font-size: 10px;
-}
-
-.verifiedInfo strong {
-  color: #9cf2cf;
-
-  font-size: 12px;
-  font-weight: 700;
-
-  letter-spacing: 0.5px;
 }
 
 /* ====================================================== */
@@ -871,11 +794,11 @@
     margin-top: 12px;
   }
 
-  .parentHeading {
+  .organizationHeading {
     margin-bottom: 13px;
   }
 
-  .parentHeading h1 {
+  .organizationHeading h1 {
     font-size: 30px;
   }
 
@@ -889,12 +812,6 @@
 
   .field input {
     height: 41px;
-  }
-
-  .verifiedCode {
-    margin-bottom: 10px;
-
-    padding: 8px 11px;
   }
 
   .createButton {
@@ -972,12 +889,12 @@
   }
 
   .heading h1,
-  .parentHeading h1 {
+  .organizationHeading h1 {
     font-size: 29px;
   }
 
   .heading p,
-  .parentHeading p {
+  .organizationHeading p {
     font-size: 12px;
   }
 
@@ -1047,29 +964,8 @@
     margin-bottom: 12px;
   }
 
-  .parentHeading {
+  .organizationHeading {
     margin-bottom: 15px;
-  }
-
-  /* Parent code */
-
-  .verifiedCode {
-    margin-bottom: 12px;
-
-    padding: 9px 11px;
-  }
-
-  .verifiedIcon {
-    width: 28px;
-    height: 28px;
-  }
-
-  .verifiedInfo span {
-    font-size: 9px;
-  }
-
-  .verifiedInfo strong {
-    font-size: 11px;
   }
 
   .errorMessage {
@@ -1078,9 +974,6 @@
     font-size: 11px;
   }
 
-  .codeHint {
-    font-size: 10px;
-  }
 }
 
 /* ====================================================== */
@@ -1101,7 +994,7 @@
   }
 
   .heading h1,
-  .parentHeading h1 {
+  .organizationHeading h1 {
     font-size: 26px;
   }
 
@@ -1154,7 +1047,7 @@
     margin-top: 7px;
   }
 
-  .parentHeading {
+  .organizationHeading {
     margin-bottom: 10px;
   }
 
@@ -1172,11 +1065,6 @@
     height: 42px;
   }
 
-  .verifiedCode {
-    margin-bottom: 8px;
-
-    padding: 7px 9px;
-  }
 }
 /* ====================================================== */
 /* PASSWORD VISIBILITY */

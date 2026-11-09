@@ -18,6 +18,7 @@ import {
 import HubLayout from "../../components/Hub/HubLayout";
 import StudentCheerNotification from "../../components/Hub/StudentCheerNotification";
 import { fetchStudentProgress } from "../../services/learningContentService";
+import { summarizeProgress, trackPercent } from "../../services/progressSummary";
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -67,19 +68,11 @@ export default function Dashboard() {
 
     const name = user.name || user.email?.split("@")[0] || "Explorer";
     const goal = user.UserProfile?.dailyGoal || 3;
-    const xp = Number.isFinite(user.totalXp) ? user.totalXp : 0;
-
-    let lessons = 0;
-    let challenges = 0;
+    // XP, lessons and challenges (level + practice arena): the same totals Settings shows.
+    const { totalXp: xp, lessons, challenges } = summarizeProgress(data);
     let completedWorlds = 0;
 
     for (const record of progressList) {
-      if (Array.isArray(record.completedLessonIds)) {
-        lessons += new Set(record.completedLessonIds).size;
-      }
-      if (Array.isArray(record.completedChallengeIds)) {
-        challenges += new Set(record.completedChallengeIds).size;
-      }
       if (
         record.status === "COMPLETED" ||
         (Number(record.progressPercent) || 0) >= 100
@@ -88,30 +81,8 @@ export default function Dashboard() {
       }
     }
 
-    // Web Track Progress (5 levels in curriculum)
-    const webLevelIds = [
-      "html-foundations",
-      "css-styling",
-      "javascript-core",
-      "react-nexus",
-      "project-showcase",
-    ];
-    const webRecords = progressList.filter(
-      (p) =>
-        p.trackId === "web-creator" ||
-        p.trackId === "web" ||
-        webLevelIds.includes(p.levelId)
-    );
-    const webSum = webRecords.reduce(
-      (sum, r) => sum + (Number(r.progressPercent) || 0),
-      0
-    );
-    const calculatedWebPercent = Math.min(
-      100,
-      Math.round(webSum / webLevelIds.length)
-    );
-
-    // C++ Track Progress (9 levels in curriculum)
+    // Track progress: completed units over each track's published units, from the server
+    // (the same % the organization dashboard shows).
     const cppLevelIds = [
       "cpp-syntax-core",
       "cpp-data-circuits",
@@ -123,35 +94,6 @@ export default function Dashboard() {
       "cpp-stl-command",
       "cpp-final-system",
     ];
-    const cppRecords = progressList.filter(
-      (p) =>
-        p.trackId === "cpp-developer" ||
-        p.trackId === "cpp" ||
-        cppLevelIds.includes(p.levelId)
-    );
-    const cppSum = cppRecords.reduce(
-      (sum, r) => sum + (Number(r.progressPercent) || 0),
-      0
-    );
-    const calculatedCppPercent = Math.min(
-      100,
-      Math.round(cppSum / cppLevelIds.length)
-    );
-
-    // Algorithm & Data Structures (8 sectors in database curriculum)
-    const algoRecords = progressList.filter(
-      (p) =>
-        p.trackId === "algorithm-master" ||
-        p.trackId === "algo" ||
-        // p.trackId === "python" || // MOCK DATA: Commented out because Python is not in the database
-        p.levelId?.includes("algo")
-      // || p.levelId?.includes("python") // MOCK DATA: Commented out
-    );
-    const algoSum = algoRecords.reduce(
-      (sum, r) => sum + (Number(r.progressPercent) || 0),
-      0
-    );
-    const calculatedAlgoPercent = Math.min(100, Math.round(algoSum / 5));
 
     // Determine active path from most recently accessed level in DB
     const sortedByAccess = [...progressList].sort(
@@ -190,9 +132,9 @@ export default function Dashboard() {
       lessonsCount: lessons,
       challengesCount: challenges,
       worldsCompleted: completedWorlds,
-      webPercent: calculatedWebPercent,
-      cppPercent: calculatedCppPercent,
-      algoPercent: calculatedAlgoPercent,
+      webPercent: trackPercent(data, "web-creator"),
+      cppPercent: trackPercent(data, "cpp-developer"),
+      algoPercent: trackPercent(data, "algorithm-master"),
       activePathInfo: { name: pathName, route: pathRoute },
       goalProgress: Math.min(challenges, goal),
     };
@@ -329,7 +271,7 @@ export default function Dashboard() {
 
   return (
     <HubLayout title="Overview">
-      {/* REAL-TIME PARENT CHEER NOTIFICATION */}
+      {/* REAL-TIME ORGANIZATION CHEER NOTIFICATION */}
       <StudentCheerNotification />
 
       {/* ================================================= */}

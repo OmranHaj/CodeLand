@@ -6,45 +6,18 @@ import {
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { computeEffectiveStreak } from '../learning/streak.util.js';
-import { buildStudentInsights, type CatalogLevel, WINDOW_DAYS } from './student-insights.util.js';
+import { loadLevelCatalog } from '../learning/level-catalog.js';
+import { buildStudentInsights, WINDOW_DAYS } from './student-insights.util.js';
 
 @Injectable()
-export class ParentService {
+export class OrganizationDashboardService {
   constructor(private readonly prisma: PrismaService) {}
-
-  /** Published levels with their units, used to turn completed ids into per-track progress. */
-  private async loadCatalog(): Promise<CatalogLevel[]> {
-    const levels = await this.prisma.level.findMany({
-      where: { status: 'published' },
-      select: {
-        slug: true,
-        title: true,
-        order: true,
-        track: { select: { slug: true, title: true, themeColor: true, order: true } },
-        lessons: { where: { status: 'published' }, select: { slug: true } },
-        challenges: { where: { status: 'published' }, select: { id: true, slug: true } },
-      },
-    });
-
-    return levels.map((level) => ({
-      slug: level.slug,
-      title: level.title,
-      order: level.order,
-      track: level.track,
-      // The judge stores challenge ids, lessons store slugs: accept both.
-      unitIds: new Set([
-        ...level.lessons.map((l) => l.slug),
-        ...level.challenges.flatMap((c) => [c.id, ...(c.slug ? [c.slug] : [])]),
-      ]),
-      totalUnits: level.lessons.length + level.challenges.length,
-    }));
-  }
 
   /**
    * Retrieves all students linked to an organization, with dashboard figures computed from
    * their real activity, progress, challenge results and achievements.
    */
-  async getChildren(parentId: string) {
+  async getStudents(organizationId: string) {
     const now = new Date();
     // Two windows: the last 30 days, plus the 30 before them for the month-over-month trend.
     const since = new Date(now);
@@ -53,18 +26,18 @@ export class ParentService {
     const badgesSince = new Date(now);
     badgesSince.setDate(badgesSince.getDate() - WINDOW_DAYS);
 
-    const [children, catalog] = await Promise.all([
+    const [students, catalog] = await Promise.all([
       this.prisma.user.findMany({
         where: {
-          parentId,
+          organizationId,
         },
         select: {
           id: true,
           name: true,
           email: true,
           role: true,
-          parentCode: true,
-          parentId: true,
+          organizationCode: true,
+          organizationId: true,
           totalXp: true,
           streakDays: true,
           lastStreakAt: true,
@@ -112,17 +85,17 @@ export class ParentService {
           createdAt: 'asc',
         },
       }),
-      this.loadCatalog(),
+      loadLevelCatalog(this.prisma),
     ]);
 
-    return children.map((child) => {
+    return students.map((student) => {
       const { effectiveStreak, isBroken } = computeEffectiveStreak(
-        child.streakDays,
-        child.lastStreakAt || child.lastActiveAt,
+        student.streakDays,
+        student.lastStreakAt || student.lastActiveAt,
       );
-      if (isBroken && child.streakDays > 0) {
+      if (isBroken && student.streakDays > 0) {
         this.prisma.user.update({
-          where: { id: child.id },
+          where: { id: student.id },
           data: { streakDays: 0 },
         }).catch(() => {});
       }
@@ -130,33 +103,33 @@ export class ParentService {
 
       const insights = buildStudentInsights({
         now,
-        firstName: (child.name || 'This student').trim().split(/\s+/)[0],
+        firstName: (student.name || 'This student').trim().split(/\s+/)[0],
         streakDays: actualStreak,
-        lastActiveAt: child.lastActiveAt,
-        activities: child.dailyActivities,
-        progress: child.LearningProgress,
+        lastActiveAt: student.lastActiveAt,
+        activities: student.dailyActivities,
+        progress: student.LearningProgress,
         catalog,
-        challengeSubmissions: child.ChallengeSubmission,
+        challengeSubmissions: student.ChallengeSubmission,
         codeSubmissionCount:
-          child._count.codeSubmissions + child.arenaAttempts.reduce((sum, a) => sum + a.submissionCount, 0),
-        recentAchievements: child.UserAchievement.map((ua) => ({ ...ua.Achievement, unlockedAt: ua.unlockedAt })),
+          student._count.codeSubmissions + student.arenaAttempts.reduce((sum, a) => sum + a.submissionCount, 0),
+        recentAchievements: student.UserAchievement.map((ua) => ({ ...ua.Achievement, unlockedAt: ua.unlockedAt })),
       });
 
       return {
-        id: child.id,
-        parentId: child.parentId,
-        fullName: child.name || 'Student Explorer',
-        email: child.email,
+        id: student.id,
+        organizationId: student.organizationId,
+        fullName: student.name || 'Student Explorer',
+        email: student.email,
         role: 'student',
-        totalXp: child.totalXp,
+        totalXp: student.totalXp,
         streakDays: actualStreak,
-        level: Math.max(1, Math.floor(child.totalXp / 100) + 1),
-        rankTitle: this.calculateRankTitle(child.totalXp),
-        lastActiveAt: child.lastActiveAt,
-        createdAt: child.createdAt,
-        avatar: (child.name || 'S').charAt(0).toUpperCase(),
-        themeColor: this.mapAvatarColor(child.UserProfile?.avatarTheme),
-        weeklyGoalHours: child.UserProfile?.weeklyGoalHours ?? 6,
+        level: Math.max(1, Math.floor(student.totalXp / 100) + 1),
+        rankTitle: this.calculateRankTitle(student.totalXp),
+        lastActiveAt: student.lastActiveAt,
+        createdAt: student.createdAt,
+        avatar: (student.name || 'S').charAt(0).toUpperCase(),
+        themeColor: this.mapAvatarColor(student.UserProfile?.avatarTheme),
+        weeklyGoalHours: student.UserProfile?.weeklyGoalHours ?? 6,
         ...insights,
       };
     });
@@ -192,31 +165,31 @@ export class ParentService {
   }
 
   /**
-   * Sends an encouraging cheer message from parent to linked child.
+   * Sends an encouraging cheer message from an organization to one of its students.
    */
-  async sendCheer(parentId: string, childId: string, message: string) {
+  async sendCheer(organizationId: string, studentId: string, message: string) {
     const trimmedMessage = message.trim();
     if (!trimmedMessage) {
       throw new BadRequestException('Cheer message cannot be empty.');
     }
 
-    const child = await this.prisma.user.findFirst({
+    const student = await this.prisma.user.findFirst({
       where: {
-        id: childId,
-        parentId,
+        id: studentId,
+        organizationId,
       },
     });
 
-    if (!child) {
+    if (!student) {
       throw new NotFoundException(
-        'Child not found or not linked to your parent account.',
+        'Student not found or not part of your organization.',
       );
     }
 
-    const cheer = await this.prisma.parentCheer.create({
+    const cheer = await this.prisma.organizationCheer.create({
       data: {
-        parentId,
-        childId,
+        organizationId,
+        studentId,
         message: trimmedMessage,
       },
     });
@@ -231,13 +204,13 @@ export class ParentService {
    * Retrieves all unread cheer messages for a student.
    */
   async getStudentCheers(studentId: string) {
-    const cheers = await this.prisma.parentCheer.findMany({
+    const cheers = await this.prisma.organizationCheer.findMany({
       where: {
-        childId: studentId,
+        studentId,
         readAt: null,
       },
       include: {
-        User_ParentCheer_parentIdToUser: {
+        organization: {
           select: {
             id: true,
             name: true,
@@ -253,8 +226,8 @@ export class ParentService {
 
     return cheers.map((c) => ({
       id: c.id,
-      parentId: c.parentId,
-      parentName: c.User_ParentCheer_parentIdToUser?.name || 'Your Parent',
+      organizationId: c.organizationId,
+      organizationName: c.organization?.name || 'Your organization',
       message: c.message,
       createdAt: c.createdAt,
       readAt: c.readAt,
@@ -265,10 +238,10 @@ export class ParentService {
    * Marks a cheer message as read by the student.
    */
   async markCheerAsRead(studentId: string, cheerId: string) {
-    const cheer = await this.prisma.parentCheer.findFirst({
+    const cheer = await this.prisma.organizationCheer.findFirst({
       where: {
         id: cheerId,
-        childId: studentId,
+        studentId,
       },
     });
 
@@ -276,7 +249,7 @@ export class ParentService {
       throw new NotFoundException('Cheer message not found.');
     }
 
-    const updated = await this.prisma.parentCheer.update({
+    const updated = await this.prisma.organizationCheer.update({
       where: { id: cheerId },
       data: {
         readAt: new Date(),
@@ -290,79 +263,35 @@ export class ParentService {
   }
 
   /**
-   * Links an existing child account to the authenticated parent account.
+   * Updates weekly study goal hours for one of the organization's students.
    */
-  async linkChild(parentId: string, studentIdentifier: string) {
-    const raw = studentIdentifier.trim();
-    if (!raw) {
-      throw new BadRequestException('Student code or email is required.');
-    }
-
-    const child = await this.prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: raw.toLowerCase() },
-          { id: raw },
-          { parentCode: raw.toUpperCase() },
-        ],
-        role: 'CHILD',
-      },
-    });
-
-    if (!child) {
-      throw new NotFoundException(
-        'Student account not found with the provided code or email.',
-      );
-    }
-
-    if (child.parentId === parentId) {
-      throw new BadRequestException(
-        'This student is already linked to your account.',
-      );
-    }
-
-    await this.prisma.user.update({
-      where: { id: child.id },
-      data: { parentId },
-    });
-
-    return {
-      success: true,
-      message: `Successfully linked ${child.name || child.email} to your family observatory.`,
-      childId: child.id,
-    };
-  }
-
-  /**
-   * Updates weekly study goal hours for a linked child.
-   */
-  async updateChildGoal(
-    parentId: string,
-    childId: string,
+  async updateStudentGoal(
+    organizationId: string,
+    studentId: string,
     weeklyGoalHours: number,
   ) {
-    const child = await this.prisma.user.findFirst({
+    const student = await this.prisma.user.findFirst({
       where: {
-        id: childId,
-        parentId,
+        id: studentId,
+        organizationId,
       },
     });
 
-    if (!child) {
+    if (!student) {
       throw new NotFoundException(
-        'Child not found or not linked to your parent account.',
+        'Student not found or not part of your organization.',
       );
     }
 
     const profile = await this.prisma.userProfile.upsert({
-      where: { userId: childId },
+      where: { userId: studentId },
       update: {
         weeklyGoalHours: Number(weeklyGoalHours),
         updatedAt: new Date(),
       },
       create: {
         id: randomUUID(),
-        userId: childId,
+        userId: studentId,
         weeklyGoalHours: Number(weeklyGoalHours),
         updatedAt: new Date(),
       },
@@ -370,7 +299,7 @@ export class ParentService {
 
     return {
       success: true,
-      childId,
+      studentId,
       weeklyGoalHours: profile.weeklyGoalHours,
     };
   }

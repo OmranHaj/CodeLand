@@ -16,7 +16,7 @@ describe('AuthService.login rate limiting', () => {
           id: 'u1',
           email,
           name: 'Student',
-          role: 'CHILD',
+          role: 'STUDENT',
           password,
           status: 'ACTIVE',
           tokenVersion: 0,

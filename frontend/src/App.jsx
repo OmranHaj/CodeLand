@@ -39,10 +39,10 @@ const WeeklyContest = lazy(() => import("./pages/Hub/WeeklyContest"));
 const Settings = lazy(() => import("./pages/Hub/Settings"));
 const PythonWorld = lazy(() => import("./pages/Hub/PythonWorld"));
 const AlgorithmLab = lazy(() => import("./pages/Hub/AlgorithmLab"));
-const ParentDashboard = lazy(() => import("./pages/Hub/ParentDashboard"));
-const ParentCurriculum = lazy(() => import("./pages/Hub/ParentCurriculum"));
-const ParentReports = lazy(() => import("./pages/Hub/ParentReports"));
-const ParentGuide = lazy(() => import("./pages/Hub/ParentGuide"));
+const OrganizationDashboard = lazy(() => import("./pages/Hub/OrganizationDashboard"));
+const OrganizationCurriculum = lazy(() => import("./pages/Hub/OrganizationCurriculum"));
+const OrganizationReports = lazy(() => import("./pages/Hub/OrganizationReports"));
+const OrganizationGuide = lazy(() => import("./pages/Hub/OrganizationGuide"));
 const OrganizationRequests = lazy(() => import("./pages/Hub/OrganizationRequests"));
 const GamesHub = lazy(() => import("./pages/Games/GamesHub"));
 const GamePage = lazy(() => import("./pages/Games/GamePage"));
@@ -142,7 +142,7 @@ function App() {
             />
 
             {/* ================================================= */}
-            {/* AUTHENTICATED ROUTES (STUDENT & PARENT) */}
+            {/* AUTHENTICATED ROUTES (STUDENT & ORGANIZATION) */}
             {/* ================================================= */}
             <Route
               path="/courses"
@@ -199,7 +199,7 @@ function App() {
             <Route
               path="/settings"
               element={
-                <ProtectedRoute allowedRoles={["student", "parent", "admin", "superadmin"]}>
+                <ProtectedRoute allowedRoles={["student", "organization", "admin", "superadmin"]}>
                   <Settings />
                 </ProtectedRoute>
               }
@@ -393,45 +393,45 @@ function App() {
             />
 
             {/* ================================================= */}
-            {/* PARENT ONLY ROUTES */}
+            {/* ORGANIZATION ONLY ROUTES */}
             {/* ================================================= */}
             <Route
-              path="/parent/dashboard"
+              path="/organization/dashboard"
               element={
-                <ProtectedRoute allowedRoles={["parent"]}>
-                  <ParentDashboard />
+                <ProtectedRoute allowedRoles={["organization"]}>
+                  <OrganizationDashboard />
                 </ProtectedRoute>
               }
             />
             <Route
-              path="/parent/requests"
+              path="/organization/requests"
               element={
-                <ProtectedRoute allowedRoles={["parent"]}>
+                <ProtectedRoute allowedRoles={["organization"]}>
                   <OrganizationRequests />
                 </ProtectedRoute>
               }
             />
             <Route
-              path="/parent/curriculum"
+              path="/organization/curriculum"
               element={
-                <ProtectedRoute allowedRoles={["parent"]}>
-                  <ParentCurriculum />
+                <ProtectedRoute allowedRoles={["organization"]}>
+                  <OrganizationCurriculum />
                 </ProtectedRoute>
               }
             />
             <Route
-              path="/parent/reports"
+              path="/organization/reports"
               element={
-                <ProtectedRoute allowedRoles={["parent"]}>
-                  <ParentReports />
+                <ProtectedRoute allowedRoles={["organization"]}>
+                  <OrganizationReports />
                 </ProtectedRoute>
               }
             />
             <Route
-              path="/parent/guide"
+              path="/organization/guide"
               element={
-                <ProtectedRoute allowedRoles={["parent"]}>
-                  <ParentGuide />
+                <ProtectedRoute allowedRoles={["organization"]}>
+                  <OrganizationGuide />
                 </ProtectedRoute>
               }
             />

@@ -18,8 +18,8 @@ import {
   Brain,
 } from "lucide-react";
 import HubLayout from "../../components/Hub/HubLayout";
-import ParentMasteryOrb from "../../components/Parent/ParentMasteryOrb";
-import { getParentInviteCode, getUser, writeStored, startPreview } from "../../services/learningHub";
+import StudentMasteryOrb from "../../components/Organization/StudentMasteryOrb";
+import { getOrganizationCode, getUser, writeStored, startPreview } from "../../services/learningHub";
 import { apiRequest } from "../../services/api";
 import {
   toDashboardStudents,
@@ -29,13 +29,13 @@ import {
 } from "../../services/organizationStudents";
 import { ACHIEVEMENT_ACCENTS, ACHIEVEMENT_ICONS } from "../../data/achievementVisuals";
 import {
-  getParentChildren,
-  sendParentCheer,
-  updateChildWeeklyGoal,
-} from "../../services/parentService";
-import styles from "./ParentDashboard.module.css";
+  getOrganizationStudents,
+  sendStudentCheer,
+  updateStudentWeeklyGoal,
+} from "../../services/organizationDashboardService";
+import styles from "./OrganizationDashboard.module.css";
 
-export default function ParentDashboard() {
+export default function OrganizationDashboard() {
   const [user, setUser] = useState(getUser);
   const [copyStatus, setCopyStatus] = useState("");
   const [cheerInput, setCheerInput] = useState("");
@@ -56,9 +56,9 @@ export default function ParentDashboard() {
             const updated = {
               ...getUser(),
               ...profile,
-              role: rawRole === "child" ? "student" : rawRole,
-              parentCode: profile.parentCode,
-              inviteCode: profile.parentCode || profile.inviteCode,
+              role: rawRole,
+              organizationCode: profile.organizationCode,
+              inviteCode: profile.organizationCode || profile.inviteCode,
               fullName: profile.name || profile.fullName,
             };
             writeStored("codeland_current_user", updated);
@@ -76,76 +76,76 @@ export default function ParentDashboard() {
     return () => window.removeEventListener("codeland:update", handleUpdate);
   }, []);
 
-  const inviteCode = user?.parentCode || user?.inviteCode || getParentInviteCode(user) || "";
+  const inviteCode = user?.organizationCode || user?.inviteCode || getOrganizationCode(user) || "";
 
-  const [realChildren, setRealChildren] = useState([]);
+  const [realStudents, setRealStudents] = useState([]);
 
   useEffect(() => {
-    async function loadChildren() {
-      const data = await getParentChildren();
+    async function loadStudents() {
+      const data = await getOrganizationStudents();
       if (Array.isArray(data) && data.length > 0) {
-        setRealChildren(data);
+        setRealStudents(data);
       }
     }
-    loadChildren();
+    loadStudents();
   }, []);
 
   // const mockMode = import.meta.env.VITE_USE_MOCK_API === "true";
   // const storedUsers = mockMode ? readStored("codeland_mock_users", []) : [];
 
   // Students linked to this organization, with figures computed by the backend from real activity
-  const children = useMemo(() => toDashboardStudents(realChildren), [realChildren]);
+  const students = useMemo(() => toDashboardStudents(realStudents), [realStudents]);
 
-  const [selectedChildId, setSelectedChildId] = useState(children[0]?.id);
+  const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id);
 
   useEffect(() => {
-    if (children.length > 0 && !children.some((c) => c.id === selectedChildId)) {
-      setSelectedChildId(children[0]?.id);
+    if (students.length > 0 && !students.some((c) => c.id === selectedStudentId)) {
+      setSelectedStudentId(students[0]?.id);
     }
-  }, [children, selectedChildId]);
+  }, [students, selectedStudentId]);
 
-  const selectedChild = useMemo(() => {
-    return children.find((c) => c.id === selectedChildId) || children[0];
-  }, [children, selectedChildId]);
+  const selectedStudent = useMemo(() => {
+    return students.find((c) => c.id === selectedStudentId) || students[0];
+  }, [students, selectedStudentId]);
 
   // 30-day timeline from the backend (one entry per day, quiet days included)
-  const activityDays = selectedChild?.dailyActivities || [];
+  const activityDays = selectedStudent?.dailyActivities || [];
 
   // Weekly study goal state
   const [weeklyGoal, setWeeklyGoal] = useState(
-    selectedChild?.weeklyGoalHours || 6,
+    selectedStudent?.weeklyGoalHours || 6,
   );
 
   useEffect(() => {
-    if (selectedChild?.weeklyGoalHours) {
-      setWeeklyGoal(selectedChild.weeklyGoalHours);
+    if (selectedStudent?.weeklyGoalHours) {
+      setWeeklyGoal(selectedStudent.weeklyGoalHours);
     }
-  }, [selectedChild?.id, selectedChild?.weeklyGoalHours]);
+  }, [selectedStudent?.id, selectedStudent?.weeklyGoalHours]);
 
-  // Handle updating child weekly study goal in backend database
+  // Handle updating the student's weekly study goal in the database
   const handleUpdateGoal = async (newGoal) => {
-    if (!selectedChild?.id || goalSaving) return;
+    if (!selectedStudent?.id || goalSaving) return;
     const clampedGoal = Math.min(25, Math.max(1, newGoal));
     setWeeklyGoal(clampedGoal);
     setGoalSaving(true);
     setGoalFeedback("");
 
     try {
-      await updateChildWeeklyGoal(selectedChild.id, clampedGoal);
+      await updateStudentWeeklyGoal(selectedStudent.id, clampedGoal);
       setGoalFeedback("Saved!");
       setTimeout(() => setGoalFeedback(""), 2500);
 
-      // Keep realChildren state updated in memory
-      setRealChildren((prev) =>
+      // Keep realStudents state updated in memory
+      setRealStudents((prev) =>
         prev.map((c) =>
-          c.id === selectedChild.id
+          c.id === selectedStudent.id
             ? { ...c, weeklyGoalHours: clampedGoal }
             : c,
         ),
       );
     } catch (err) {
-      console.error("[ParentDashboard] Error updating goal:", err);
-      setWeeklyGoal(selectedChild.weeklyGoalHours || 6);
+      console.error("[OrganizationDashboard] Error updating goal:", err);
+      setWeeklyGoal(selectedStudent.weeklyGoalHours || 6);
       setGoalFeedback("Failed to save");
       setTimeout(() => setGoalFeedback(""), 3000);
     } finally {
@@ -164,22 +164,22 @@ export default function ParentDashboard() {
     }
   };
 
-  // Send Cheer to Child via backend API
+  // Send a cheer to the student via the backend API
   const handleSendCheer = async (e) => {
     e.preventDefault();
-    if (!cheerInput.trim() || !selectedChild?.id) return;
+    if (!cheerInput.trim() || !selectedStudent?.id) return;
 
     setCheerSending(true);
     setCheerError("");
     setCheerSent(false);
 
     try {
-      await sendParentCheer(selectedChild.id, cheerInput.trim());
+      await sendStudentCheer(selectedStudent.id, cheerInput.trim());
       setCheerSent(true);
       setCheerInput("");
       setTimeout(() => setCheerSent(false), 4500);
     } catch (err) {
-      console.error("[ParentDashboard] Error sending cheer:", err);
+      console.error("[OrganizationDashboard] Error sending cheer:", err);
       setCheerError(
         err?.message || "Failed to deliver cheer note. Please try again.",
       );
@@ -193,8 +193,8 @@ export default function ParentDashboard() {
     window.print();
   };
 
-  // If not logged in as parent, show preview / login screen
-  if (String(user?.role || "").toLowerCase() !== "parent") {
+  // If not logged in as an organization, show preview / login screen
+  if (String(user?.role || "").toLowerCase() !== "organization") {
     return (
       <HubLayout title="Organization Dashboard">
         <div className="hub-empty">
@@ -211,7 +211,7 @@ export default function ParentDashboard() {
             <button
               className="hub-btn"
               onClick={() => {
-                startPreview("parent");
+                startPreview("organization");
                 setUser(getUser());
               }}
             >
@@ -320,31 +320,31 @@ export default function ParentDashboard() {
           </div>
         </div>
 
-        {/* Child Selector Tabs Bar */}
-        <div className={styles.childSelectorBar}>
-          <div className={styles.childTabs}>
+        {/* Student Selector Tabs Bar */}
+        <div className={styles.studentSelectorBar}>
+          <div className={styles.studentTabs}>
             <span style={{ fontSize: "11px", fontWeight: "700", color: "#64748b", textTransform: "uppercase", letterSpacing: "1px" }}>
               Enrolled Students:
             </span>
-            {children.length > 0 ? (
-              children.map((child) => {
-                const isSelected = child.id === selectedChild?.id;
+            {students.length > 0 ? (
+              students.map((student) => {
+                const isSelected = student.id === selectedStudent?.id;
                 return (
                   <button
-                    key={child.id}
-                    className={`${styles.childTab} ${isSelected ? styles.childTabActive : ""}`}
+                    key={student.id}
+                    className={`${styles.studentTab} ${isSelected ? styles.studentTabActive : ""}`}
                     onClick={() => {
-                      setSelectedChildId(child.id);
-                      setWeeklyGoal(child.weeklyGoalHours || 6);
+                      setSelectedStudentId(student.id);
+                      setWeeklyGoal(student.weeklyGoalHours || 6);
                     }}
                   >
-                    <div className={styles.childAvatar} style={{ background: child.themeColor }}>
-                      {child.avatar}
+                    <div className={styles.studentAvatar} style={{ background: student.themeColor }}>
+                      {student.avatar}
                     </div>
-                    <div className={styles.childTabInfo}>
-                      <span className={styles.childTabName}>{child.fullName}</span>
-                      <span className={styles.childTabMeta}>
-                        Level {child.level} · {child.streakDays}d Streak 🔥
+                    <div className={styles.studentTabInfo}>
+                      <span className={styles.studentTabName}>{student.fullName}</span>
+                      <span className={styles.studentTabMeta}>
+                        Level {student.level} · {student.streakDays}d Streak 🔥
                       </span>
                     </div>
                   </button>
@@ -358,7 +358,7 @@ export default function ParentDashboard() {
           </div>
         </div>
 
-        {!selectedChild ? (
+        {!selectedStudent ? (
           <div style={{
             textAlign: "center",
             padding: "80px 20px",
@@ -381,28 +381,28 @@ export default function ParentDashboard() {
           {/* 3D Mastery Beacon Card */}
           <div className={styles.beaconCard}>
             <div className={styles.beaconHeader}>
-              <span className={styles.beaconBadge} style={{ color: selectedChild.themeColor, borderColor: `${selectedChild.themeColor}50` }}>
-                {selectedChild.activePath}
+              <span className={styles.beaconBadge} style={{ color: selectedStudent.themeColor, borderColor: `${selectedStudent.themeColor}50` }}>
+                {selectedStudent.activePath}
               </span>
               <div className={styles.beaconStatus}>
-                <span className={styles.beaconStatusDot} style={{ background: selectedChild.themeColor, boxShadow: `0 0 10px ${selectedChild.themeColor}` }} />
-                <span>{lastActiveLabel(selectedChild.lastActiveDate)}</span>
+                <span className={styles.beaconStatusDot} style={{ background: selectedStudent.themeColor, boxShadow: `0 0 10px ${selectedStudent.themeColor}` }} />
+                <span>{lastActiveLabel(selectedStudent.lastActiveDate)}</span>
               </div>
             </div>
 
-            <ParentMasteryOrb
-              color={selectedChild.themeColor}
-              childName={selectedChild.fullName}
-              rankTitle={selectedChild.rankTitle}
-              level={selectedChild.level}
+            <StudentMasteryOrb
+              color={selectedStudent.themeColor}
+              studentName={selectedStudent.fullName}
+              rankTitle={selectedStudent.rankTitle}
+              level={selectedStudent.level}
             />
 
             <div style={{ marginTop: "14px", textAlign: "center" }}>
               <h3 style={{ fontSize: "17px", margin: "0 0 4px 0", color: "#f8fafc" }}>
-                {selectedChild.fullName}
+                {selectedStudent.fullName}
               </h3>
               <p style={{ fontSize: "11px", color: "#94a3b8", margin: 0 }}>
-                {selectedChild.rankTitle} · Level {selectedChild.level}
+                {selectedStudent.rankTitle} · Level {selectedStudent.level}
               </p>
             </div>
           </div>
@@ -416,15 +416,15 @@ export default function ParentDashboard() {
                   <Clock size={22} />
                 </div>
                 <span className={styles.statTrend}>
-                  <TrendingUp size={12} /> {monthTrendLabel(selectedChild.monthTrendPercent)}
+                  <TrendingUp size={12} /> {monthTrendLabel(selectedStudent.monthTrendPercent)}
                 </span>
               </div>
               <div className={styles.statMain}>
-                <div className={styles.statValue}>{selectedChild.monthlyHours} hrs</div>
+                <div className={styles.statValue}>{selectedStudent.monthlyHours} hrs</div>
                 <div className={styles.statLabel}>30-Day Learning Time</div>
                 <div className={styles.statSubtext}>
-                  {selectedChild.activeDays > 0
-                    ? `Average ~${selectedChild.avgMinutesPerActiveDay} mins per active day`
+                  {selectedStudent.activeDays > 0
+                    ? `Average ~${selectedStudent.avgMinutesPerActiveDay} mins per active day`
                     : "No learning activity in the last 30 days"}
                 </div>
               </div>
@@ -437,18 +437,18 @@ export default function ParentDashboard() {
                   <Flame size={22} />
                 </div>
                 <span className={styles.statTrend} style={{ color: "#f59e0b", background: "rgba(245, 158, 11, 0.1)", borderColor: "rgba(245, 158, 11, 0.25)" }}>
-                  {selectedChild.activeToday
+                  {selectedStudent.activeToday
                     ? "Studied today"
-                    : selectedChild.streakDays > 0
+                    : selectedStudent.streakDays > 0
                     ? "Study today to keep it"
                     : "No active streak"}
                 </span>
               </div>
               <div className={styles.statMain}>
-                <div className={styles.statValue}>{selectedChild.streakDays} {selectedChild.streakDays === 1 ? "Day" : "Days"} 🔥</div>
+                <div className={styles.statValue}>{selectedStudent.streakDays} {selectedStudent.streakDays === 1 ? "Day" : "Days"} 🔥</div>
                 <div className={styles.statLabel}>Daily Habit Streak</div>
                 <div className={styles.statSubtext}>
-                  Active on {selectedChild.activeDays} of the last 30 days
+                  Active on {selectedStudent.activeDays} of the last 30 days
                 </div>
               </div>
             </div>
@@ -460,14 +460,14 @@ export default function ParentDashboard() {
                   <CheckCircle2 size={22} />
                 </div>
                 <span className={styles.statTrend}>
-                  {selectedChild.quizMetrics.persistenceRating}
+                  {selectedStudent.quizMetrics.persistenceRating}
                 </span>
               </div>
               <div className={styles.statMain}>
-                <div className={styles.statValue}>{selectedChild.quizMetrics.accuracy}%</div>
+                <div className={styles.statValue}>{selectedStudent.quizMetrics.accuracy}%</div>
                 <div className={styles.statLabel}>Quiz & Concept Accuracy</div>
                 <div className={styles.statSubtext}>
-                  {selectedChild.quizMetrics.challengesSolved} of {selectedChild.quizMetrics.totalQuizzesTaken} challenges passed
+                  {selectedStudent.quizMetrics.challengesSolved} of {selectedStudent.quizMetrics.totalQuizzesTaken} challenges passed
                 </div>
               </div>
             </div>
@@ -479,13 +479,13 @@ export default function ParentDashboard() {
                   <Award size={22} />
                 </div>
                 <span className={styles.statTrend} style={{ color: "#a855f7", background: "rgba(168, 85, 247, 0.1)", borderColor: "rgba(168, 85, 247, 0.25)" }}>
-                  Level {selectedChild.level}
+                  Level {selectedStudent.level}
                 </span>
               </div>
               <div className={styles.statMain}>
-                <div className={styles.statValue}>{selectedChild.totalXp.toLocaleString()} XP</div>
+                <div className={styles.statValue}>{selectedStudent.totalXp.toLocaleString()} XP</div>
                 <div className={styles.statLabel}>Total Experience Points</div>
-                <div className={styles.statSubtext}>{selectedChild.quizMetrics.codeSubmissions} code submissions judged</div>
+                <div className={styles.statSubtext}>{selectedStudent.quizMetrics.codeSubmissions} code submissions judged</div>
               </div>
             </div>
           </div>
@@ -536,12 +536,12 @@ export default function ParentDashboard() {
 
           <div className={styles.heatmapFooter}>
             <div>
-              <strong>Active Days:</strong> {selectedChild.activeDays} of the last 30
+              <strong>Active Days:</strong> {selectedStudent.activeDays} of the last 30
             </div>
             <div>
               <strong>Busiest Day:</strong>{" "}
-              {selectedChild.bestDay
-                ? `${selectedChild.bestDay.minutes} mins, ${selectedChild.bestDay.units} lessons & challenges on ${shortDate(selectedChild.bestDay.date)}`
+              {selectedStudent.bestDay
+                ? `${selectedStudent.bestDay.minutes} mins, ${selectedStudent.bestDay.units} lessons & challenges on ${shortDate(selectedStudent.bestDay.date)}`
                 : "No activity yet"}
             </div>
           </div>
@@ -565,7 +565,7 @@ export default function ParentDashboard() {
               </div>
 
               <div className={styles.weeklyBars}>
-                {selectedChild.weeklyBreakdown.map((w, idx) => {
+                {selectedStudent.weeklyBreakdown.map((w, idx) => {
                   const percent = Math.min(100, Math.round((w.hours / 8) * 100));
                   const targetPercent = Math.round((weeklyGoal / 8) * 100);
                   return (
@@ -603,7 +603,7 @@ export default function ParentDashboard() {
               </div>
 
               <div className={styles.subjectList}>
-                {(selectedChild?.subjectMastery || []).map((subj) => (
+                {(selectedStudent?.subjectMastery || []).map((subj) => (
                   <div key={subj.id} className={styles.subjectCard}>
                     <div className={styles.subjectHeader}>
                       <span className={styles.subjectTitle}>{subj.title}</span>
@@ -632,9 +632,9 @@ export default function ParentDashboard() {
             </div>
           </div>
 
-          {/* Right Column: AI Insights, Badges, Parental Cheer */}
+          {/* Right Column: AI Insights, Badges, Cheer */}
           <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-            {/* AI Parent Insights & Conversation Starter */}
+            {/* AI Insights & Conversation Starter */}
             <div className={styles.aiInsightCard}>
               <div className={styles.insightHeader}>
                 <div className={styles.insightIconWrap}>
@@ -645,22 +645,22 @@ export default function ParentDashboard() {
                     Learning Insight
                   </h3>
                   <span style={{ fontSize: "10px", color: "#c4b5fd" }}>
-                    Based on {selectedChild?.fullName}'s real activity and progress
+                    Based on {selectedStudent?.fullName}'s real activity and progress
                   </span>
                 </div>
               </div>
 
               <div className={styles.insightPromptBox}>
                 <strong>Ask About the Discovery:</strong>
-                "{selectedChild?.aiInsights?.conversationStarter || "Ask what new coding concept they are excited to explore today!"}"
+                "{selectedStudent?.aiInsights?.conversationStarter || "Ask what new coding concept they are excited to explore today!"}"
               </div>
 
               <div style={{ fontSize: "11px", color: "#cbd5e1", lineHeight: "1.6" }}>
                 <p style={{ margin: "0 0 8px 0" }}>
-                  <strong>Key Strength:</strong> {selectedChild?.aiInsights?.strength || "Ready to Learn"}
+                  <strong>Key Strength:</strong> {selectedStudent?.aiInsights?.strength || "Ready to Learn"}
                 </p>
                 <p style={{ margin: 0 }}>
-                  <strong>Growth Tip:</strong> {selectedChild?.aiInsights?.growthTip || "Encourage regular short learning sessions."}
+                  <strong>Growth Tip:</strong> {selectedStudent?.aiInsights?.growthTip || "Encourage regular short learning sessions."}
                 </p>
               </div>
             </div>
@@ -679,8 +679,8 @@ export default function ParentDashboard() {
               </div>
 
               <div className={styles.badgeList}>
-                {(selectedChild?.recentBadges || []).length > 0 ? (
-                  selectedChild.recentBadges.map((b) => (
+                {(selectedStudent?.recentBadges || []).length > 0 ? (
+                  selectedStudent.recentBadges.map((b) => (
                     <div key={b.id} className={styles.badgeRow}>
                       <div className={styles.badgeIcon} style={{ color: ACHIEVEMENT_ACCENTS[b.id] || "#fbbf24" }}>
                         {(() => {
@@ -703,7 +703,7 @@ export default function ParentDashboard() {
               </div>
             </div>
 
-            {/* Parental Actions: Goal Setter & Cheer Sender */}
+            {/* Organization Actions: Goal Setter & Cheer Sender */}
             <div className={styles.panel}>
               <div className={styles.panelHeader}>
                 <div>
@@ -711,7 +711,7 @@ export default function ParentDashboard() {
                     <MessageSquareHeart size={18} color="#f43f5e" /> Send a Cheer
                   </h2>
                   <div className={styles.panelSubtitle}>
-                    Send an encouraging note to appear on {selectedChild.fullName}'s learning hub
+                    Send an encouraging note to appear on {selectedStudent.fullName}'s learning hub
                   </div>
                 </div>
               </div>
@@ -739,7 +739,7 @@ export default function ParentDashboard() {
                   <input
                     type="text"
                     className={styles.cheerInput}
-                    placeholder={`Write a cheer note to ${selectedChild.fullName}...`}
+                    placeholder={`Write a cheer note to ${selectedStudent.fullName}...`}
                     value={cheerInput}
                     onChange={(e) => setCheerInput(e.target.value)}
                   />
@@ -748,6 +748,8 @@ export default function ParentDashboard() {
                     className={`${styles.actionBtn} ${styles.actionBtnPrimary}`}
                     style={{ padding: "0 16px" }}
                     disabled={cheerSending}
+                    aria-label={`Send cheer to ${selectedStudent.fullName}`}
+                    title="Send cheer"
                   >
                     <Send size={15} />
                   </button>
@@ -755,7 +757,7 @@ export default function ParentDashboard() {
 
                 {cheerSent && (
                   <div style={{ fontSize: "11px", color: "#34d399", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <Check size={14} /> Cheer note delivered to {selectedChild.fullName}'s dashboard!
+                    <Check size={14} /> Cheer note delivered to {selectedStudent.fullName}'s dashboard!
                   </div>
                 )}
 

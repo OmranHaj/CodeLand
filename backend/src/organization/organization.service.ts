@@ -5,9 +5,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 type RequestWithOrganization = OrganizationJoinRequest & { organization: { name: string | null } };
 
 /**
- * Organizations are users with role PARENT (schools, universities, teachers); their parentCode is the
+ * Organizations are users with role ORGANIZATION (schools, universities, teachers); their organizationCode is the
  * organization code. A student joins by sending a request that the organization accepts or rejects;
- * accepting sets the student's parentId, which is what the organization dashboard already reads.
+ * accepting sets the student's organizationId, which is what the organization dashboard already reads.
  */
 @Injectable()
 export class OrganizationService {
@@ -34,7 +34,7 @@ export class OrganizationService {
     const [student, latest] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: studentId },
-        select: { parent: { select: { id: true, name: true } } },
+        select: { organization: { select: { id: true, name: true } } },
       }),
       this.prisma.organizationJoinRequest.findFirst({
         where: { studentId },
@@ -44,7 +44,7 @@ export class OrganizationService {
     ]);
 
     return {
-      organization: student?.parent ? { id: student.parent.id, name: student.parent.name } : null,
+      organization: student?.organization ? { id: student.organization.id, name: student.organization.name } : null,
       request: latest ? this.toStudentView(latest) : null,
     };
   }
@@ -52,7 +52,7 @@ export class OrganizationService {
   /** A student asks to join the organization that owns `code`. */
   async requestToJoin(studentId: string, code: string) {
     const organization = await this.prisma.user.findFirst({
-      where: { parentCode: this.normalizeCode(code), role: Role.PARENT, status: UserStatus.ACTIVE },
+      where: { organizationCode: this.normalizeCode(code), role: Role.ORGANIZATION, status: UserStatus.ACTIVE },
       select: { id: true, name: true },
     });
 
@@ -64,11 +64,11 @@ export class OrganizationService {
       // One request decision per student at a time, even with double clicks.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org-join:${studentId}`}))`;
 
-      const student = await tx.user.findUnique({ where: { id: studentId }, select: { parentId: true } });
-      if (student?.parentId === organization.id) {
+      const student = await tx.user.findUnique({ where: { id: studentId }, select: { organizationId: true } });
+      if (student?.organizationId === organization.id) {
         throw new ConflictException('You are already a member of this organization.');
       }
-      if (student?.parentId) {
+      if (student?.organizationId) {
         throw new ConflictException('You already belong to an organization.');
       }
 
@@ -126,8 +126,8 @@ export class OrganizationService {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org-join:${request.studentId}`}))`;
 
       if (accept) {
-        const student = await tx.user.findUnique({ where: { id: request.studentId }, select: { parentId: true } });
-        if (student?.parentId && student.parentId !== organizationId) {
+        const student = await tx.user.findUnique({ where: { id: request.studentId }, select: { organizationId: true } });
+        if (student?.organizationId && student.organizationId !== organizationId) {
           throw new ConflictException('This student already joined another organization.');
         }
       }
@@ -142,7 +142,7 @@ export class OrganizationService {
       }
 
       if (accept) {
-        await tx.user.update({ where: { id: request.studentId }, data: { parentId: organizationId } });
+        await tx.user.update({ where: { id: request.studentId }, data: { organizationId: organizationId } });
       }
 
       return { success: true, id: requestId, status };

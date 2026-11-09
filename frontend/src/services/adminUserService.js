@@ -34,7 +34,7 @@ export async function getAdminUsers(params = {}) {
 }
 
 /**
- * Fetches detailed profile, learning progress, family links, and activity for a specific user.
+ * Fetches detailed profile, learning progress, organization links, and activity for a specific user.
  * @param {string} id
  */
 export async function getAdminUserById(id) {
@@ -56,7 +56,7 @@ export async function updateAdminUserStatus(id, payload) {
 }
 
 /**
- * Changes a user's role (promotes, demotes, or switches between STUDENT/PARENT/SUPER_ADMIN).
+ * Changes a user's role (promotes, demotes, or switches between STUDENT/ORGANIZATION/SUPER_ADMIN).
  * @param {string} id
  * @param {Object} payload
  * @param {string} payload.role

@@ -52,8 +52,8 @@ export default function OrganizationJoinCard() {
   const request = membership?.request;
 
   return (
-    <div className="hub-family-card hub-org-card">
-      <div className="hub-family-header">
+    <div className="hub-panel-card hub-org-card">
+      <div className="hub-panel-header">
         <Building2 size={22} color="#a78bfa" />
         <div>
           <strong className="hub-org-title">Your Organization</strong>

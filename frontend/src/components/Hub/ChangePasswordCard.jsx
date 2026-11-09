@@ -67,8 +67,8 @@ export default function ChangePasswordCard() {
   };
 
   return (
-    <div className="hub-family-card hub-org-card">
-      <div className="hub-family-header">
+    <div className="hub-panel-card hub-org-card">
+      <div className="hub-panel-header">
         <KeyRound size={22} color="#a78bfa" />
         <div>
           <strong className="hub-org-title">Change Password</strong>

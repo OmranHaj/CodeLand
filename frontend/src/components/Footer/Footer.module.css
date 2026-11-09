@@ -210,3 +210,11 @@
     justify-content: center;
   }
 }
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .linksGroup a {
+    display: inline-block;
+    padding: 8px 0;
+  }
+}

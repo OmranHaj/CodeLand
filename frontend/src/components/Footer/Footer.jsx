@@ -61,7 +61,7 @@ function Footer() {
         <div className={styles.bottom}>
           <p>© 2026 CodeLand. All rights reserved.</p>
 
-          <div className={styles.socials}><a href="/help">Help & support</a><a href="/parent/dashboard">For parents</a></div>
+          <div className={styles.socials}><a href="/help">Help & support</a><a href="/organization/dashboard">For organizations</a></div>
         </div>
       </div>
     </footer>

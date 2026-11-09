@@ -65,7 +65,7 @@ describe('AchievementsController', () => {
       user: {
         id: 'user-123',
         email: 'student@example.com',
-        role: 'CHILD',
+        role: 'STUDENT',
       },
     };
 

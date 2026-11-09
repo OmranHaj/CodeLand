@@ -20,7 +20,7 @@ export function isTrackedPath(pathname = "") {
 
 export function isStudentUser(user) {
   const role = String(user?.role || "").toLowerCase();
-  return Boolean(user) && !user.isDemo && (role === "student" || role === "child");
+  return Boolean(user) && !user.isDemo && role === "student";
 }
 
 /**

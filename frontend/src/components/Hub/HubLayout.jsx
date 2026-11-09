@@ -56,12 +56,12 @@ export default function HubLayout({ children, title = "Learning space" }) {
   const rawRole = (user?.role || "").toLowerCase();
   const isAdmin =
     rawRole === "admin" || rawRole === "superadmin" || rawRole === "super_admin";
-  const parent = rawRole === "parent";
+  const organization = rawRole === "organization";
   const [pendingRequests, setPendingRequests] = useState(0);
 
   // Organizations see how many students are waiting for a decision.
   useEffect(() => {
-    if (!parent || user?.isDemo) return undefined;
+    if (!organization || user?.isDemo) return undefined;
     let active = true;
     fetchJoinRequests()
       .then((data) => active && setPendingRequests(Number(data?.count) || 0))
@@ -72,7 +72,7 @@ export default function HubLayout({ children, title = "Learning space" }) {
       active = false;
       window.removeEventListener("codeland:join-requests", onChange);
     };
-  }, [parent, user?.isDemo]);
+  }, [organization, user?.isDemo]);
 
   const studentLinks = [
     ["/student/dashboard", "Overview", LayoutDashboard],
@@ -83,12 +83,12 @@ export default function HubLayout({ children, title = "Learning space" }) {
     ["/student/achievements", "Achievements", Trophy],
   ];
 
-  const parentLinks = [
-    ["/parent/dashboard", "Organization Dashboard", Users],
-    ["/parent/requests", "Join Requests", UserPlus],
-    ["/parent/curriculum", "Curriculum Guide", BookOpen],
-    ["/parent/reports", "Monthly Reports", FileText],
-    ["/parent/guide", "Organization Guide & Safety", ShieldCheck],
+  const organizationLinks = [
+    ["/organization/dashboard", "Organization Dashboard", Users],
+    ["/organization/requests", "Join Requests", UserPlus],
+    ["/organization/curriculum", "Curriculum Guide", BookOpen],
+    ["/organization/reports", "Monthly Reports", FileText],
+    ["/organization/guide", "Organization Guide & Safety", ShieldCheck],
   ];
 
   const adminLinks = [
@@ -100,10 +100,10 @@ export default function HubLayout({ children, title = "Learning space" }) {
     ["/student/contest", "Sunday Arena", Swords],
     ["/student/games", "Code Games", Gamepad2],
     ["/student/dashboard", "Student View", LayoutDashboard],
-    ["/parent/dashboard", "Organization View", Users],
+    ["/organization/dashboard", "Organization View", Users],
   ];
 
-  const links = isAdmin ? adminLinks : parent ? parentLinks : studentLinks;
+  const links = isAdmin ? adminLinks : organization ? organizationLinks : studentLinks;
 
   return (
     <div className="hub">
@@ -137,7 +137,7 @@ export default function HubLayout({ children, title = "Learning space" }) {
         <span className="hub-nav-label">
           {isAdmin
             ? "SUPER ADMIN COMMAND"
-            : parent
+            : organization
             ? "ORGANIZATION SPACE"
             : "YOUR LEARNING SPACE"}
         </span>
@@ -168,7 +168,7 @@ export default function HubLayout({ children, title = "Learning space" }) {
                   PREVIEW
                 </span>
               )}
-              {to === "/parent/requests" && pendingRequests > 0 && (
+              {to === "/organization/requests" && pendingRequests > 0 && (
                 <span className="hub-nav-badge" aria-label={`${pendingRequests} pending`}>
                   {pendingRequests}
                 </span>
@@ -187,12 +187,12 @@ export default function HubLayout({ children, title = "Learning space" }) {
                 Open Studio <ArrowUpRight size={16} />
               </Link>
             </div>
-          ) : parent ? (
+          ) : organization ? (
             <div className="hub-side-card hub-card-3d">
               <Heart size={21} color="#f43f5e" />
               <strong>Every Step Needs Encouragement</strong>
               <p>A little support from you creates a world of confidence.</p>
-              <Link to="/parent/guide">
+              <Link to="/organization/guide">
                 Read organization guide <ArrowUpRight size={16} />
               </Link>
             </div>

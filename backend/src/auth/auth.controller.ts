@@ -10,8 +10,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
-import { RegisterParentDto } from './dto/register-parent.dto.js';
-import { RegisterChildDto } from './dto/register-child.dto.js';
+import { RegisterOrganizationDto } from './dto/register-organization.dto.js';
+import { RegisterStudentDto } from './dto/register-student.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { GoogleLoginDto } from './dto/google-login.dto.js';
 import { GithubLoginDto } from './dto/github-login.dto.js';
@@ -26,39 +26,29 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   /**
-   * Endpoint: POST /auth/register/parent
-   * Registers a new Parent and returns user info with parentCode and JWT.
+   * Endpoint: POST /auth/register/organization
+   * Registers a new organization and returns user info with its organization code and JWT.
    */
-  @Post('register/parent')
+  @Post('register/organization')
   @HttpCode(HttpStatus.CREATED)
-  async registerParent(@Body() dto: RegisterParentDto) {
-    return this.authService.registerParent(dto);
-  }
-
-  /**
-   * Endpoint: POST /auth/register/child
-   * Registers a new student account (no code needed) and returns user info with JWT.
-   * Students join an organization later from their settings (see OrganizationController).
-   */
-  @Post('register/child')
-  @HttpCode(HttpStatus.CREATED)
-  async registerChild(@Body() dto: RegisterChildDto) {
-    return this.authService.registerChild(dto);
+  async registerOrganization(@Body() dto: RegisterOrganizationDto) {
+    return this.authService.registerOrganization(dto);
   }
 
   /**
    * Endpoint: POST /auth/register/student
-   * Alias for registerChild to support frontend student terminology.
+   * Registers a new student account (no code needed) and returns user info with JWT.
+   * Students join an organization later from their settings (see OrganizationController).
    */
   @Post('register/student')
   @HttpCode(HttpStatus.CREATED)
-  async registerStudent(@Body() dto: RegisterChildDto) {
-    return this.authService.registerChild(dto);
+  async registerStudent(@Body() dto: RegisterStudentDto) {
+    return this.authService.registerStudent(dto);
   }
 
   /**
    * Endpoint: POST /auth/login
-   * Standard login for both Parents and Children.
+   * Standard login for every account type.
    */
   @Post('login')
   @HttpCode(HttpStatus.OK)

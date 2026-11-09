@@ -13,8 +13,8 @@ import bcrypt from 'bcrypt';
 import crypto from 'node:crypto';
 import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { RegisterParentDto } from './dto/register-parent.dto.js';
-import { RegisterChildDto } from './dto/register-child.dto.js';
+import { RegisterOrganizationDto } from './dto/register-organization.dto.js';
+import { RegisterStudentDto } from './dto/register-student.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
@@ -40,10 +40,10 @@ export class AuthService {
   ) {}
 
   /**
-   * Register a new Parent account.
-   * Generates a unique parentCode, hashes the password, and creates the parent user.
+   * Register a new organization account.
+   * Generates a unique organization code, hashes the password, and creates the organization.
    */
-  async registerParent(dto: RegisterParentDto) {
+  async registerOrganization(dto: RegisterOrganizationDto) {
     // Check if email is already in use
     const existingUser = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
@@ -53,27 +53,27 @@ export class AuthService {
       throw new ConflictException('An account with this email already exists.');
     }
 
-    // Generate unique alphanumeric parent code (6-8 characters)
-    const parentCode = await this.generateUniqueParentCode();
+    // Unique organization code students use to ask to join
+    const organizationCode = await this.generateUniqueOrganizationCode();
 
     // Hash password
     const hashedPassword = await bcrypt.hash(dto.password, this.saltRounds);
 
-    // Save parent to database
+    // Save the organization
     const user = await this.prisma.user.create({
       data: {
         email: dto.email.toLowerCase(),
         password: hashedPassword,
         name: dto.name || dto.fullName,
-        role: Role.PARENT,
-        parentCode,
+        role: Role.ORGANIZATION,
+        organizationCode,
       },
       select: {
         id: true,
         email: true,
         name: true,
         role: true,
-        parentCode: true,
+        organizationCode: true,
         tokenVersion: true,
         createdAt: true,
       },
@@ -83,17 +83,17 @@ export class AuthService {
     const token = await this.signToken(user.id, user.email, user.role, user.tokenVersion);
 
     return {
-      message: 'Parent registered successfully',
+      message: 'Organization registered successfully',
       user,
       accessToken: token,
     };
   }
 
   /**
-   * Register a new student (Child) account on its own, without any code.
+   * Register a new student account on its own, without any code.
    * The student can later ask to join an organization from their settings.
    */
-  async registerChild(dto: RegisterChildDto) {
+  async registerStudent(dto: RegisterStudentDto) {
     // Check if email is already in use
     const existingUser = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
@@ -111,14 +111,14 @@ export class AuthService {
         email: dto.email.toLowerCase(),
         password: hashedPassword,
         name: dto.name || dto.fullName,
-        role: Role.CHILD,
+        role: Role.STUDENT,
       },
       select: {
         id: true,
         email: true,
         name: true,
         role: true,
-        parentId: true,
+        organizationId: true,
         tokenVersion: true,
         createdAt: true,
       },
@@ -135,7 +135,7 @@ export class AuthService {
   }
 
   /**
-   * Standard Login for both Parents and Children.
+   * Standard login for every account type.
    * Validates credentials and returns JWT token.
    */
   async login(dto: LoginDto, clientIp = 'unknown') {
@@ -184,8 +184,8 @@ export class AuthService {
         email: user.email,
         name: user.name,
         role: user.role,
-        parentCode: user.parentCode,
-        parentId: user.parentId,
+        organizationCode: user.organizationCode,
+        organizationId: user.organizationId,
         createdAt: user.createdAt,
       },
       accessToken: token,
@@ -258,13 +258,13 @@ export class AuthService {
     } else {
       // Create new user
       const assignedRole =
-        requestedRole?.toUpperCase() === 'PARENT'
-          ? Role.PARENT
-          : Role.CHILD;
+        requestedRole?.toUpperCase() === 'ORGANIZATION'
+          ? Role.ORGANIZATION
+          : Role.STUDENT;
 
-      let parentCode: string | null = null;
-      if (assignedRole === Role.PARENT) {
-        parentCode = await this.generateUniqueParentCode();
+      let organizationCode: string | null = null;
+      if (assignedRole === Role.ORGANIZATION) {
+        organizationCode = await this.generateUniqueOrganizationCode();
       }
 
       user = await this.prisma.user.create({
@@ -274,7 +274,7 @@ export class AuthService {
           googleId,
           avatar: picture,
           role: assignedRole,
-          parentCode,
+          organizationCode,
         },
       });
     }
@@ -289,8 +289,8 @@ export class AuthService {
         name: user.name,
         role: user.role,
         avatar: user.avatar,
-        parentCode: user.parentCode,
-        parentId: user.parentId,
+        organizationCode: user.organizationCode,
+        organizationId: user.organizationId,
         createdAt: user.createdAt,
       },
       accessToken: token,
@@ -415,13 +415,13 @@ export class AuthService {
     } else {
       // Create new user
       const assignedRole =
-        requestedRole?.toUpperCase() === 'PARENT'
-          ? Role.PARENT
-          : Role.CHILD;
+        requestedRole?.toUpperCase() === 'ORGANIZATION'
+          ? Role.ORGANIZATION
+          : Role.STUDENT;
 
-      let parentCode: string | null = null;
-      if (assignedRole === Role.PARENT) {
-        parentCode = await this.generateUniqueParentCode();
+      let organizationCode: string | null = null;
+      if (assignedRole === Role.ORGANIZATION) {
+        organizationCode = await this.generateUniqueOrganizationCode();
       }
 
       user = await this.prisma.user.create({
@@ -431,7 +431,7 @@ export class AuthService {
           githubId,
           avatar,
           role: assignedRole,
-          parentCode,
+          organizationCode,
         },
       });
     }
@@ -446,8 +446,8 @@ export class AuthService {
         name: user.name,
         role: user.role,
         avatar: user.avatar,
-        parentCode: user.parentCode,
-        parentId: user.parentId,
+        organizationCode: user.organizationCode,
+        organizationId: user.organizationId,
         createdAt: user.createdAt,
       },
       accessToken: token,
@@ -561,13 +561,13 @@ export class AuthService {
     } else {
       // Create new user
       const assignedRole =
-        requestedRole?.toUpperCase() === 'PARENT'
-          ? Role.PARENT
-          : Role.CHILD;
+        requestedRole?.toUpperCase() === 'ORGANIZATION'
+          ? Role.ORGANIZATION
+          : Role.STUDENT;
 
-      let parentCode: string | null = null;
-      if (assignedRole === Role.PARENT) {
-        parentCode = await this.generateUniqueParentCode();
+      let organizationCode: string | null = null;
+      if (assignedRole === Role.ORGANIZATION) {
+        organizationCode = await this.generateUniqueOrganizationCode();
       }
 
       user = await this.prisma.user.create({
@@ -577,7 +577,7 @@ export class AuthService {
           discordId,
           avatar,
           role: assignedRole,
-          parentCode,
+          organizationCode,
         },
       });
     }
@@ -592,8 +592,8 @@ export class AuthService {
         name: user.name,
         role: user.role,
         avatar: user.avatar,
-        parentCode: user.parentCode,
-        parentId: user.parentId,
+        organizationCode: user.organizationCode,
+        organizationId: user.organizationId,
         createdAt: user.createdAt,
       },
       accessToken: token,
@@ -601,10 +601,10 @@ export class AuthService {
   }
 
   /**
-   * Generates a cryptographically random, collision-resistant 8-character parent code.
+   * Generates a cryptographically random, collision-resistant 8-character organization code.
    * Avoids visually ambiguous characters (0, O, 1, I).
    */
-  private async generateUniqueParentCode(maxRetries = 10): Promise<string> {
+  private async generateUniqueOrganizationCode(maxRetries = 10): Promise<string> {
     const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
     const codeLength = 8;
 
@@ -617,7 +617,7 @@ export class AuthService {
 
       // Check if code already exists in DB
       const existing = await this.prisma.user.findUnique({
-        where: { parentCode: code },
+        where: { organizationCode: code },
       });
 
       if (!existing) {
@@ -626,7 +626,7 @@ export class AuthService {
     }
 
     throw new InternalServerErrorException(
-      'Could not generate a unique parent code. Please try again.',
+      'Could not generate a unique organization code. Please try again.',
     );
   }
 

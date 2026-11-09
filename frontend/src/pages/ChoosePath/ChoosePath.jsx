@@ -133,6 +133,11 @@ function ChoosePath() {
   const [entering, setEntering] = useState(false);
 
   const currentUser = getCurrentUser();
+  // The student's name, as on the dashboard; the email only when there is no name.
+  const playerName =
+    String(currentUser?.fullName || currentUser?.name || "").trim() ||
+    currentUser?.email?.split("@")[0] ||
+    "Student";
 
   /* ====================================================== */
   /* PAGE INTRO */
@@ -675,11 +680,11 @@ function ChoosePath() {
           <div>
             <span>PLAYER</span>
 
-            <strong>{currentUser?.email?.split("@")[0] || "Student"}</strong>
+            <strong>{playerName}</strong>
           </div>
 
           <div className={styles.studentAvatar}>
-            {currentUser?.email?.charAt(0)?.toUpperCase() || "S"}
+            {playerName.charAt(0).toUpperCase()}
           </div>
         </div>
       </header>

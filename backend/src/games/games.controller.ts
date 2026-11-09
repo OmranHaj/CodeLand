@@ -25,7 +25,7 @@ interface RequestWithUser {
 }
 
 /** Students play the games; admins can open them (and preview locks) for testing. */
-const ALLOWED_ROLES = ['CHILD', 'ADMIN', 'SUPERADMIN'];
+const ALLOWED_ROLES = ['STUDENT', 'ADMIN', 'SUPERADMIN'];
 
 @Controller('games')
 @UseGuards(JwtAuthGuard)

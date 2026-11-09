@@ -36,6 +36,9 @@ describe('LearningService Streak Tracking', () => {
         findFirst: vi.fn(),
         create: vi.fn(),
       },
+      level: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     };
 
     learningService = new LearningService(mockPrisma as unknown as PrismaService);
@@ -196,5 +199,59 @@ describe('LearningService Streak Tracking', () => {
 
     expect(res.user?.streakDays).toBe(4);
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('getStudentProgress counts the practice-arena challenges the student passed', async () => {
+    mockPrisma.learningProgress.findMany.mockResolvedValue([]);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'student-1',
+      name: 'Adam',
+      email: 'adam@test.com',
+      totalXp: 50,
+      streakDays: 0,
+      lastStreakAt: null,
+      lastActiveAt: new Date(),
+      UserProfile: null,
+    });
+    mockPrisma.challengeSubmission.findMany.mockResolvedValue([{ challengeId: '1' }, { challengeId: '4' }]);
+
+    const res = await learningService.getStudentProgress('student-1');
+
+    expect(res.practiceChallengesPassed).toBe(2);
+    expect(mockPrisma.challengeSubmission.findMany).toHaveBeenCalledWith({
+      where: { userId: 'student-1', passed: true },
+      distinct: ['challengeId'],
+      select: { challengeId: true },
+    });
+  });
+
+  it('getStudentProgress gives each track the % of its published units completed', async () => {
+    mockPrisma.learningProgress.findMany.mockResolvedValue([
+      { levelId: 'html-foundations', completedLessonIds: ['html-intro', 'html-elements'], completedChallengeIds: ['ch-1'], lastAccessedAt: new Date() },
+    ]);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'student-1',
+      name: 'Adam',
+      email: 'adam@test.com',
+      totalXp: 50,
+      streakDays: 0,
+      lastStreakAt: null,
+      lastActiveAt: new Date(),
+      UserProfile: null,
+    });
+    mockPrisma.challengeSubmission.findMany.mockResolvedValue([]);
+    const web = { slug: 'web-creator', title: 'Web Creator', themeColor: null, order: 1 };
+    mockPrisma.level.findMany.mockResolvedValue([
+      { slug: 'html-foundations', title: 'HTML', order: 1, track: web, lessons: [{ slug: 'html-intro' }, { slug: 'html-elements' }], challenges: [{ id: 'ch-1', slug: null }] },
+      { slug: 'css-styling', title: 'CSS', order: 2, track: web, lessons: [{ slug: 'css-intro' }], challenges: [] },
+      { slug: 'cpp-syntax-core', title: 'Syntax', order: 1, track: { slug: 'cpp-developer', title: 'C++ Developer', themeColor: null, order: 2 }, lessons: [{ slug: 'cpp-1' }], challenges: [] },
+    ]);
+
+    const res = await learningService.getStudentProgress('student-1');
+
+    expect(res.trackProgress).toEqual([
+      { id: 'web-creator', title: 'Web Creator', percent: 75 },
+      { id: 'cpp-developer', title: 'C++ Developer', percent: 0 },
+    ]);
   });
 });

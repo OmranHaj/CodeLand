@@ -19,8 +19,8 @@ describe('AuthService.changePassword', () => {
     currentHash = await bcrypt.hash('OldPass123!', 4);
     prisma = {
       user: {
-        findUnique: vi.fn().mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'CHILD', password: currentHash }),
-        update: vi.fn().mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'CHILD', tokenVersion: 3 }),
+        findUnique: vi.fn().mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'STUDENT', password: currentHash }),
+        update: vi.fn().mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'STUDENT', tokenVersion: 3 }),
       },
       passwordResetToken: { updateMany: vi.fn() },
     };
@@ -61,7 +61,7 @@ describe('AuthService.changePassword', () => {
   });
 
   it('explains that social-login accounts have no password to change', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'CHILD', password: null });
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@x.com', role: 'STUDENT', password: null });
     await expect(service.changePassword('u1', dto('anything'))).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.user.update).not.toHaveBeenCalled();
   });

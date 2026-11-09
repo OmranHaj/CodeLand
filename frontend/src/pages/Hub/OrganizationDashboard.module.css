@@ -1,5 +1,5 @@
 /* ==========================================================================
-   PARENT OBSERVATORY DASHBOARD STYLES
+   ORGANIZATION DASHBOARD STYLES
    Futuristic, Glassmorphism, 3D Tilt Cards, Responsive & Print-Ready
    ========================================================================== */
 
@@ -80,8 +80,8 @@
   box-shadow: 0 8px 25px rgba(139, 92, 246, 0.4);
 }
 
-/* Child Selector Bar */
-.childSelectorBar {
+/* Student Selector Bar */
+.studentSelectorBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -94,14 +94,14 @@
   flex-wrap: wrap;
 }
 
-.childTabs {
+.studentTabs {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-.childTab {
+.studentTab {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -114,20 +114,20 @@
   color: #94a3b8;
 }
 
-.childTab:hover {
+.studentTab:hover {
   background: #172037;
   border-color: #43527a;
   color: #f1f5f9;
 }
 
-.childTabActive {
+.studentTabActive {
   background: linear-gradient(135deg, rgba(99, 102, 241, 0.18), rgba(16, 22, 39, 0.9));
   border-color: #6366f1;
   color: #ffffff;
   box-shadow: 0 4px 15px rgba(99, 102, 241, 0.25);
 }
 
-.childAvatar {
+.studentAvatar {
   width: 32px;
   height: 32px;
   border-radius: 10px;
@@ -140,48 +140,27 @@
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
-.childTabInfo {
+.studentTabInfo {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
 }
 
-.childTabName {
+.studentTabName {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
 }
 
-.childTabMeta {
+.studentTabMeta {
   font-size: 10px;
   color: #64748b;
   margin-top: 2px;
 }
 
-.childTabActive .childTabMeta {
+.studentTabActive .studentTabMeta {
   color: #a5b4fc;
-}
-
-.linkChildBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: transparent;
-  border: 1px dashed #3e4c6d;
-  color: #a5b4fc;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.linkChildBtn:hover {
-  border-color: #818cf8;
-  background: rgba(99, 102, 241, 0.08);
-  color: #ffffff;
 }
 
 /* Hero Section (3D Mastery Beacon & Overview) */
@@ -707,51 +686,11 @@
   border-color: #8b5cf6;
 }
 
-/* Link Child Modal */
-.modalOverlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(8px);
-  display: grid;
-  place-items: center;
-  z-index: 1000;
-  padding: 20px;
-}
-
-.modalBox {
-  background: #0f1527;
-  border: 1px solid #2a3655;
-  border-radius: 20px;
-  padding: 30px;
-  max-width: 480px;
-  width: 100%;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
-  position: relative;
-}
-
-.modalClose {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  background: none;
-  border: none;
-  color: #64748b;
-  cursor: pointer;
-  font-size: 18px;
-}
-
-.modalClose:hover {
-  color: #ffffff;
-}
-
 /* Print Styling */
 @media print {
   .headerActions,
-  .linkChildBtn,
   .cheerSection,
-  .beaconCard,
-  .modalOverlay {
+  .beaconCard {
     display: none !important;
   }
 

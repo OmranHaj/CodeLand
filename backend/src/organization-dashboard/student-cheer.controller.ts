@@ -9,7 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { ParentService } from './parent.service.js';
+import { OrganizationDashboardService } from './organization-dashboard.service.js';
 
 interface RequestWithUser {
   user: {
@@ -22,7 +22,7 @@ interface RequestWithUser {
 @Controller('student')
 @UseGuards(JwtAuthGuard)
 export class StudentCheerController {
-  constructor(private readonly parentService: ParentService) {}
+  constructor(private readonly dashboard: OrganizationDashboardService) {}
 
   /**
    * Endpoint: GET /student/cheers
@@ -31,7 +31,7 @@ export class StudentCheerController {
   @Get('cheers')
   @HttpCode(HttpStatus.OK)
   async getMyCheers(@Request() req: RequestWithUser) {
-    return this.parentService.getStudentCheers(req.user.id);
+    return this.dashboard.getStudentCheers(req.user.id);
   }
 
   /**
@@ -44,6 +44,6 @@ export class StudentCheerController {
     @Request() req: RequestWithUser,
     @Param('id') cheerId: string,
   ) {
-    return this.parentService.markCheerAsRead(req.user.id, cheerId);
+    return this.dashboard.markCheerAsRead(req.user.id, cheerId);
   }
 }

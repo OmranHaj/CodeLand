@@ -5,6 +5,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { PRACTICE_CHALLENGE_ANSWERS, PRACTICE_CHALLENGE_XP } from './practice-challenges.js';
 import { withStudentXpLock } from './xp-lock.util.js';
 import { creditStudySeconds } from './study-time.util.js';
+import { loadLevelCatalog } from './level-catalog.js';
+import { buildSubjectMastery } from '../organization-dashboard/student-insights.util.js';
 import {
   computeEffectiveStreak,
   computeStreakOnActivity,
@@ -430,9 +432,23 @@ export class LearningService {
       }
     }
 
+    // Practice-arena challenges are not part of a level; count the ones passed so the
+    // dashboard's "challenges solved" matches what the organization sees.
+    const practicePassed =
+      (await this.prisma.challengeSubmission.findMany({
+        where: { userId, passed: true },
+        distinct: ['challengeId'],
+        select: { challengeId: true },
+      })) ?? [];
+
+    // Per-track % from completed units, the same figure the organization dashboard shows.
+    const { subjectMastery } = buildSubjectMastery(progressRecords, await loadLevelCatalog(this.prisma));
+
     return {
       user,
       progress: progressRecords,
+      practiceChallengesPassed: practicePassed.length,
+      trackProgress: subjectMastery.map(({ id, title, percent }) => ({ id, title, percent })),
     };
   }
 

@@ -16,9 +16,9 @@ model User {
   discordId                              String?               @unique
   tokenVersion                           Int                   @default(0)
   avatar                                 String?
-  role                                   Role                  @default(PARENT)
-  parentCode                             String?               @unique
-  parentId                               String?
+  role                                   Role                  @default(STUDENT)
+  organizationCode                       String?               @unique
+  organizationId                         String?
   streakDays                             Int                   @default(0)
   lastStreakAt                           DateTime?
   // Float because arena hint penalties award quarter XP (e.g. 25 * 0.75 = 18.75).
@@ -29,13 +29,13 @@ model User {
   ChallengeSubmission                    ChallengeSubmission[]
   dailyActivities                        DailyActivity[]
   LearningProgress                       LearningProgress[]
-  ParentCheer_ParentCheer_childIdToUser  ParentCheer[]         @relation("ParentCheer_childIdToUser")
-  ParentCheer_ParentCheer_parentIdToUser ParentCheer[]         @relation("ParentCheer_parentIdToUser")
+  cheersReceived                         OrganizationCheer[]   @relation("CheerStudent")
+  cheersSent                             OrganizationCheer[]   @relation("CheerOrganization")
   submissions                            ProjectSubmission[]
   codeSubmissions                        CodeSubmission[]
   // SetNull: deleting an organization only unlinks its students; their accounts and progress stay.
-  parent                                 User?                 @relation("ParentChildren", fields: [parentId], references: [id], onDelete: SetNull)
-  children                               User[]                @relation("ParentChildren")
+  organization                           User?                 @relation("OrganizationStudents", fields: [organizationId], references: [id], onDelete: SetNull)
+  students                               User[]                @relation("OrganizationStudents")
   UserAchievement                        UserAchievement[]
   UserProfile                            UserProfile?
   passwordResetTokens                    PasswordResetToken[]
@@ -50,13 +50,13 @@ model User {
   arenaContestsCreated                   ArenaContest[]        @relation("ArenaContestAuthor")
   arenaRegistrations                     ArenaRegistration[]
   arenaMedals                            ArenaMedal[]
-  // Organization (role PARENT) membership requests sent by students / received by organizations.
+  // Organization membership requests sent by students / received by organizations.
   orgJoinRequestsSent                    OrganizationJoinRequest[] @relation("JoinRequestStudent")
   orgJoinRequestsReceived                OrganizationJoinRequest[] @relation("JoinRequestOrganization")
   gameCompletions                        GameCompletion[]
   gameRecords                            GameRecord[]
 
-  @@index([parentId])
+  @@index([organizationId])
   @@index([role, status])
   @@index([createdAt])
 }
@@ -152,18 +152,19 @@ model LearningProgress {
   @@index([userId, trackId])
 }
 
-model ParentCheer {
-  id                              String    @id @default(uuid())
-  parentId                        String
-  childId                         String
-  message                         String
-  readAt                          DateTime?
-  createdAt                       DateTime  @default(now())
-  User_ParentCheer_childIdToUser  User      @relation("ParentCheer_childIdToUser", fields: [childId], references: [id], onDelete: Cascade)
-  User_ParentCheer_parentIdToUser User      @relation("ParentCheer_parentIdToUser", fields: [parentId], references: [id], onDelete: Cascade)
+/// An encouraging message an organization sends to one of its students.
+model OrganizationCheer {
+  id             String    @id @default(uuid())
+  organizationId String
+  studentId      String
+  message        String
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+  student        User      @relation("CheerStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  organization   User      @relation("CheerOrganization", fields: [organizationId], references: [id], onDelete: Cascade)
 
-  @@index([childId, readAt])
-  @@index([parentId])
+  @@index([studentId, readAt])
+  @@index([organizationId])
 }
 
 model UserAchievement {
@@ -193,8 +194,8 @@ model UserProfile {
 }
 
 enum Role {
-  PARENT
-  CHILD
+  ORGANIZATION
+  STUDENT
   ADMIN
 }
 
@@ -524,8 +525,8 @@ model ArenaTestCase {
   @@index([problemId, order])
 }
 
-/// A student asks to join an organization (a User with role PARENT) by entering its code.
-/// Accepting sets the student's parentId to the organization.
+/// A student asks to join an organization (a User with role ORGANIZATION) by entering its code.
+/// Accepting sets the student's organizationId to the organization.
 model OrganizationJoinRequest {
   id             String                 @id @default(uuid())
   studentId      String

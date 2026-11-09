@@ -79,7 +79,7 @@ export class LearningController {
   @Post('study-time')
   @HttpCode(HttpStatus.OK)
   async recordStudyTime(@Request() req: RequestWithUser, @Body() dto: StudyTimeDto) {
-    if ((req.user.role || '').toUpperCase() !== 'CHILD') {
+    if ((req.user.role || '').toUpperCase() !== 'STUDENT') {
       throw new ForbiddenException('Only student accounts record study time.');
     }
     return this.learningService.recordStudyTime(req.user.id, dto.seconds);

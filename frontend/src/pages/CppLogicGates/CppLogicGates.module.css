@@ -2011,3 +2011,14 @@
 
   box-shadow: 0 12px 32px rgba(91, 89, 255, 0.2);
 }
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .resetButton {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

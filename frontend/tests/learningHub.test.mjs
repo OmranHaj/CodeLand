@@ -63,9 +63,16 @@ test("preview sessions are separate and each learning path has its own route", (
   startPreview();
   assert.equal(getUser().id, "preview-student");
   assert.equal(getUser().isDemo, true);
-  startPreview("parent");
-  assert.equal(getUser().role, "parent");
+  startPreview("organization");
+  assert.equal(getUser().role, "organization");
   assert.equal(pathRoute("cpp-developer"), "/student/cpp-world");
   assert.equal(pathRoute("python-explorer"), "/student/python-world");
   assert.equal(pathRoute("web-creator"), "/student/world");
+});
+
+test("a session saved with an account type the site does not know counts as signed out", () => {
+  localStorage.setItem("codeland_current_user", JSON.stringify({ id: "u1", role: "viewer" }));
+  assert.equal(getUser(), null);
+  localStorage.setItem("codeland_current_user", JSON.stringify({ id: "u1", role: "ORGANIZATION" }));
+  assert.equal(getUser().id, "u1");
 });

@@ -2224,3 +2224,14 @@
 
   box-shadow: 0 12px 34px rgba(255, 92, 122, 0.2);
 }
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .resetButton {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

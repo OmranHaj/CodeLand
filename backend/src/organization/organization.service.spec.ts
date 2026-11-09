@@ -14,7 +14,7 @@ describe('OrganizationService', () => {
       $executeRaw: vi.fn().mockResolvedValue(0),
       user: {
         findFirst: vi.fn().mockResolvedValue(org),
-        findUnique: vi.fn().mockResolvedValue({ parentId: null }),
+        findUnique: vi.fn().mockResolvedValue({ organizationId: null }),
         update: vi.fn(),
       },
       organizationJoinRequest: {
@@ -41,7 +41,7 @@ describe('OrganizationService', () => {
       const res = await service.requestToJoin('stu-1', '  cl-ab12cd34 ');
 
       expect(prisma.user.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ parentCode: 'AB12CD34', role: 'PARENT' }) }),
+        expect.objectContaining({ where: expect.objectContaining({ organizationCode: 'AB12CD34', role: 'ORGANIZATION' }) }),
       );
       expect(prisma.organizationJoinRequest.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: { studentId: 'stu-1', organizationId: 'org-1' } }),
@@ -58,10 +58,10 @@ describe('OrganizationService', () => {
     });
 
     it('refuses when the student is already a member of this or another organization', async () => {
-      prisma.user.findUnique.mockResolvedValue({ parentId: 'org-1' });
+      prisma.user.findUnique.mockResolvedValue({ organizationId: 'org-1' });
       await expect(service.requestToJoin('stu-1', 'AB12CD34')).rejects.toThrow('already a member');
 
-      prisma.user.findUnique.mockResolvedValue({ parentId: 'org-2' });
+      prisma.user.findUnique.mockResolvedValue({ organizationId: 'org-2' });
       await expect(service.requestToJoin('stu-1', 'AB12CD34')).rejects.toThrow('already belong');
       expect(prisma.organizationJoinRequest.create).not.toHaveBeenCalled();
     });
@@ -94,7 +94,7 @@ describe('OrganizationService', () => {
         where: { id: 'req-1', status: 'PENDING' },
         data: { status: 'ACCEPTED', decidedAt: expect.any(Date) },
       });
-      expect(prisma.user.update).toHaveBeenCalledWith({ where: { id: 'stu-1' }, data: { parentId: 'org-1' } });
+      expect(prisma.user.update).toHaveBeenCalledWith({ where: { id: 'stu-1' }, data: { organizationId: 'org-1' } });
     });
 
     it('rejecting does not link the student', async () => {
@@ -122,7 +122,7 @@ describe('OrganizationService', () => {
 
     it('will not move a student who already joined another organization', async () => {
       prisma.organizationJoinRequest.findUnique.mockResolvedValue(pending);
-      prisma.user.findUnique.mockResolvedValue({ parentId: 'org-2' });
+      prisma.user.findUnique.mockResolvedValue({ organizationId: 'org-2' });
 
       await expect(service.decide('org-1', 'req-1', true)).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.user.update).not.toHaveBeenCalled();

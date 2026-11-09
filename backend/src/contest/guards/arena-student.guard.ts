@@ -8,7 +8,7 @@ import {
 
 /**
  * Student side of the Sunday Arena.
- * - Students (CHILD) can read problems, reveal hints and submit.
+ * - Students (STUDENT) can read problems, reveal hints and submit.
  * - Admins may only read (GET) so they can see the student view; they can
  *   never trigger hint penalties or earn XP through these routes.
  */
@@ -23,7 +23,7 @@ export class ArenaStudentGuard implements CanActivate {
     }
 
     const role = (user.role || '').toUpperCase();
-    if (role === 'CHILD') {
+    if (role === 'STUDENT') {
       return true;
     }
 

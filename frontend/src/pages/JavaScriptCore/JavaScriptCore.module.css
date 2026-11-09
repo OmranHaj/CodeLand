@@ -1183,48 +1183,6 @@
 /* RUNNER NOTICE                                          */
 /* ====================================================== */
 
-.runnerNotice {
-  margin-top: 24px;
-
-  padding: 14px 16px;
-
-  display: flex;
-
-  gap: 12px;
-
-  border: 1px solid rgba(255, 216, 77, 0.13);
-
-  border-radius: 13px;
-
-  color: var(--yellow);
-
-  background: rgba(255, 216, 77, 0.035);
-}
-
-.runnerNotice > div {
-  flex: 1;
-}
-
-.runnerNotice strong {
-  display: block;
-
-  margin-bottom: 4px;
-
-  color: #f3df8a;
-
-  font-size: 11px;
-}
-
-.runnerNotice p {
-  margin: 0;
-
-  color: #8e8976;
-
-  font-size: 11px;
-
-  line-height: 1.6;
-}
-
 /* ====================================================== */
 /* HINT                                                   */
 /* ====================================================== */
@@ -1861,11 +1819,20 @@
   font-size: 11px;
 }
 
+/* Run + Submit (or Continue) side by side */
+.labFooter > .footerActions {
+  flex-direction: row;
+  align-items: center;
+
+  gap: 8px;
+}
+
 /* ====================================================== */
 /* BUTTONS                                                */
 /* ====================================================== */
 
 .runButton,
+.submitButton,
 .continueButton {
   height: 41px;
 
@@ -1908,14 +1875,24 @@
   box-shadow: 0 12px 32px rgba(109, 242, 179, 0.17);
 }
 
+.submitButton {
+  color: #06120d;
+
+  background: linear-gradient(135deg, #34d399, #10b981);
+
+  box-shadow: 0 12px 32px rgba(16, 185, 129, 0.22);
+}
+
 .runButton:hover:not(:disabled),
+.submitButton:hover:not(:disabled),
 .continueButton:hover {
   transform: translateY(-2px);
 
   filter: brightness(1.06);
 }
 
-.runButton:disabled {
+.runButton:disabled,
+.submitButton:disabled {
   opacity: 0.55;
 
   cursor: wait;
@@ -2432,7 +2409,7 @@
   }
 
   .lessonArea {
-    min-height: 520px;
+    min-height: 0;
 
     border-right: 0;
   }
@@ -2532,5 +2509,21 @@
 
   .completeCard h2 {
     font-size: 27px;
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* Phones: buttons and links big enough to tap */
+@media (max-width: 767px) {
+  .hintArea button,
+  .resetButton {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 }

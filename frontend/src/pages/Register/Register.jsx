@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import registerVisual from "../../assets/images/register-visual.png";
-import parentRegisterVisual from "../../assets/images/parent-register-visual.png";
+import organizationRegisterVisual from "../../assets/images/organization-register-visual.png";
 import studentRegisterVisual from "../../assets/images/student-register-visual.png";
 
 import {
@@ -16,7 +16,7 @@ import {
   EyeOff,
 } from "lucide-react";
 
-import { registerParent, registerStudent } from "../../services/authService";
+import { registerOrganization, registerStudent } from "../../services/authService";
 import { getHomeRoute } from "../../services/learningHub";
 
 import styles from "./Register.module.css";
@@ -28,21 +28,21 @@ function Register() {
   const [step, setStep] = useState("choose");
 
   /* ====================================================== */
-  /* PARENT */
+  /* ORGANIZATION */
   /* ====================================================== */
 
-  const [parentForm, setParentForm] = useState({
+  const [organizationForm, setOrganizationForm] = useState({
     fullName: "",
     email: "",
     password: "",
     confirmPassword: "",
   });
 
-  const [parentError, setParentError] = useState("");
-  const [parentLoading, setParentLoading] = useState(false);
+  const [organizationError, setOrganizationError] = useState("");
+  const [organizationLoading, setOrganizationLoading] = useState(false);
 
-  const [showParentPassword, setShowParentPassword] = useState(false);
-  const [showParentConfirmPassword, setShowParentConfirmPassword] =
+  const [showOrganizationPassword, setShowOrganizationPassword] = useState(false);
+  const [showOrganizationConfirmPassword, setShowOrganizationConfirmPassword] =
     useState(false);
 
   /* ====================================================== */
@@ -70,8 +70,8 @@ function Register() {
   const handleContinue = () => {
     if (!accountType) return;
 
-    if (accountType === "parent") {
-      setStep("parent");
+    if (accountType === "organization") {
+      setStep("organization");
     }
 
     if (accountType === "student") {
@@ -80,73 +80,73 @@ function Register() {
   };
 
   /* ====================================================== */
-  /* PARENT FORM CHANGE */
+  /* ORGANIZATION FORM CHANGE */
   /* ====================================================== */
 
-  const handleParentChange = (e) => {
+  const handleOrganizationChange = (e) => {
     const { name, value } = e.target;
 
-    setParentForm((prev) => ({
+    setOrganizationForm((prev) => ({
       ...prev,
       [name]: value,
     }));
 
-    setParentError("");
+    setOrganizationError("");
   };
 
   /* ====================================================== */
-  /* CREATE PARENT */
+  /* CREATE ORGANIZATION */
   /* ====================================================== */
 
-  const handleParentSubmit = async (e) => {
+  const handleOrganizationSubmit = async (e) => {
     e.preventDefault();
 
-    setParentError("");
+    setOrganizationError("");
 
     if (
-      !parentForm.fullName.trim() ||
-      !parentForm.email.trim() ||
-      !parentForm.password ||
-      !parentForm.confirmPassword
+      !organizationForm.fullName.trim() ||
+      !organizationForm.email.trim() ||
+      !organizationForm.password ||
+      !organizationForm.confirmPassword
     ) {
-      setParentError("Please complete all fields.");
+      setOrganizationError("Please complete all fields.");
       return;
     }
 
-    if (parentForm.password.length < 8) {
-      setParentError("Password must be at least 8 characters.");
+    if (organizationForm.password.length < 8) {
+      setOrganizationError("Password must be at least 8 characters.");
       return;
     }
 
-    if (parentForm.password !== parentForm.confirmPassword) {
-      setParentError("Passwords do not match.");
+    if (organizationForm.password !== organizationForm.confirmPassword) {
+      setOrganizationError("Passwords do not match.");
       return;
     }
 
-    setParentLoading(true);
+    setOrganizationLoading(true);
 
-    const normalizedEmail = parentForm.email.trim().toLowerCase();
+    const normalizedEmail = organizationForm.email.trim().toLowerCase();
 
     try {
-      await registerParent({
-        fullName: parentForm.fullName.trim(),
+      await registerOrganization({
+        fullName: organizationForm.fullName.trim(),
         email: normalizedEmail,
-        password: parentForm.password,
+        password: organizationForm.password,
       });
 
       navigate("/login", {
         replace: true,
         state: {
           registered: true,
-          accountType: "parent",
+          accountType: "organization",
           email: normalizedEmail,
           message: "Organization account created successfully. Please log in.",
         },
       });
     } catch (error) {
-      setParentError(error.message || "Unable to create your account.");
+      setOrganizationError(error.message || "Unable to create your account.");
     } finally {
-      setParentLoading(false);
+      setOrganizationLoading(false);
     }
   };
 
@@ -226,8 +226,8 @@ function Register() {
   /* ====================================================== */
 
   const getVisualImage = () => {
-    if (step === "parent") {
-      return parentRegisterVisual;
+    if (step === "organization") {
+      return organizationRegisterVisual;
     }
 
     if (step === "student") {
@@ -238,7 +238,7 @@ function Register() {
   };
 
   const getVisualAlt = () => {
-    if (step === "parent") {
+    if (step === "organization") {
       return "Organization supporting students learning coding";
     }
 
@@ -265,9 +265,9 @@ function Register() {
           <div className={styles.imageOverlay} />
 
           <div className={styles.visualText}>
-            {/* PARENT */}
+            {/* ORGANIZATION */}
 
-            {step === "parent" && (
+            {step === "organization" && (
               <>
                 <h2 className={styles.visualTitle}>
                   Guide Their
@@ -369,16 +369,16 @@ function Register() {
               </div>
 
               <div className={styles.accountTypes}>
-                {/* PARENT */}
+                {/* ORGANIZATION */}
 
                 <button
                   type="button"
                   className={`${styles.accountCard} ${
-                    accountType === "parent" ? styles.selected : ""
+                    accountType === "organization" ? styles.selected : ""
                   }`}
-                  onClick={() => setAccountType("parent")}
+                  onClick={() => setAccountType("organization")}
                 >
-                  {accountType === "parent" && (
+                  {accountType === "organization" && (
                     <div className={styles.check}>
                       <Check size={14} />
                     </div>
@@ -443,25 +443,25 @@ function Register() {
           )}
 
           {/* ================================================= */}
-          {/* PARENT REGISTER */}
+          {/* ORGANIZATION REGISTER */}
           {/* ================================================= */}
 
-          {step === "parent" && (
+          {step === "organization" && (
             <div className={styles.stepContent}>
               <button
                 type="button"
                 className={styles.changeTypeButton}
-                disabled={parentLoading}
+                disabled={organizationLoading}
                 onClick={() => {
                   setStep("choose");
-                  setParentError("");
+                  setOrganizationError("");
                 }}
               >
                 <ArrowLeft size={15} />
                 Change account type
               </button>
 
-              <div className={styles.parentHeading}>
+              <div className={styles.organizationHeading}>
                 <span className={styles.badge}>Organization Account</span>
 
                 <h1>Create Organization Account</h1>
@@ -474,7 +474,7 @@ function Register() {
 
               <form
                 className={styles.registerForm}
-                onSubmit={handleParentSubmit}
+                onSubmit={handleOrganizationSubmit}
               >
                 {/* FULL NAME */}
 
@@ -487,9 +487,9 @@ function Register() {
                     type="text"
                     placeholder="School, university, or teacher name"
                     autoComplete="organization"
-                    value={parentForm.fullName}
-                    onChange={handleParentChange}
-                    disabled={parentLoading}
+                    value={organizationForm.fullName}
+                    onChange={handleOrganizationChange}
+                    disabled={organizationLoading}
                     required
                   />
                 </div>
@@ -505,9 +505,9 @@ function Register() {
                     type="email"
                     placeholder="you@example.com"
                     autoComplete="email"
-                    value={parentForm.email}
-                    onChange={handleParentChange}
-                    disabled={parentLoading}
+                    value={organizationForm.email}
+                    onChange={handleOrganizationChange}
+                    disabled={organizationLoading}
                     required
                   />
                 </div>
@@ -524,26 +524,26 @@ function Register() {
                       <input
                         id="password"
                         name="password"
-                        type={showParentPassword ? "text" : "password"}
+                        type={showOrganizationPassword ? "text" : "password"}
                         placeholder="Password"
                         autoComplete="new-password"
-                        value={parentForm.password}
-                        onChange={handleParentChange}
+                        value={organizationForm.password}
+                        onChange={handleOrganizationChange}
                         minLength={8}
-                        disabled={parentLoading}
+                        disabled={organizationLoading}
                         required
                       />
 
                       <button
                         type="button"
                         className={styles.passwordToggle}
-                        disabled={parentLoading}
-                        onClick={() => setShowParentPassword((prev) => !prev)}
+                        disabled={organizationLoading}
+                        onClick={() => setShowOrganizationPassword((prev) => !prev)}
                         aria-label={
-                          showParentPassword ? "Hide password" : "Show password"
+                          showOrganizationPassword ? "Hide password" : "Show password"
                         }
                       >
-                        {showParentPassword ? (
+                        {showOrganizationPassword ? (
                           <EyeOff size={17} />
                         ) : (
                           <Eye size={17} />
@@ -561,30 +561,30 @@ function Register() {
                       <input
                         id="confirmPassword"
                         name="confirmPassword"
-                        type={showParentConfirmPassword ? "text" : "password"}
+                        type={showOrganizationConfirmPassword ? "text" : "password"}
                         placeholder="Repeat password"
                         autoComplete="new-password"
-                        value={parentForm.confirmPassword}
-                        onChange={handleParentChange}
+                        value={organizationForm.confirmPassword}
+                        onChange={handleOrganizationChange}
                         minLength={8}
-                        disabled={parentLoading}
+                        disabled={organizationLoading}
                         required
                       />
 
                       <button
                         type="button"
                         className={styles.passwordToggle}
-                        disabled={parentLoading}
+                        disabled={organizationLoading}
                         onClick={() =>
-                          setShowParentConfirmPassword((prev) => !prev)
+                          setShowOrganizationConfirmPassword((prev) => !prev)
                         }
                         aria-label={
-                          showParentConfirmPassword
+                          showOrganizationConfirmPassword
                             ? "Hide password"
                             : "Show password"
                         }
                       >
-                        {showParentConfirmPassword ? (
+                        {showOrganizationConfirmPassword ? (
                           <EyeOff size={17} />
                         ) : (
                           <Eye size={17} />
@@ -596,9 +596,9 @@ function Register() {
 
                 {/* ERROR */}
 
-                {parentError && (
+                {organizationError && (
                   <div className={styles.errorMessage} role="alert">
-                    {parentError}
+                    {organizationError}
                   </div>
                 )}
 
@@ -607,9 +607,9 @@ function Register() {
                 <button
                   type="submit"
                   className={styles.createButton}
-                  disabled={parentLoading}
+                  disabled={organizationLoading}
                 >
-                  {parentLoading ? (
+                  {organizationLoading ? (
                     "Creating account..."
                   ) : (
                     <>
@@ -646,7 +646,7 @@ function Register() {
                 Change account type
               </button>
 
-              <div className={styles.parentHeading}>
+              <div className={styles.organizationHeading}>
                 <span className={styles.badge}>Student Account</span>
 
                 <h1>Create Student Account</h1>

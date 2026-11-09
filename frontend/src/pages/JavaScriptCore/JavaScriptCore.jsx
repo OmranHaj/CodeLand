@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
 
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Code2,
   Lightbulb,
+  Loader2,
   LockKeyhole,
   Play,
   RotateCcw,
@@ -29,6 +30,11 @@ import { getLevelContent, recordLessonCompletion, fetchStudentProgress } from ".
 import LessonRobot from "../../components/Learning/LessonRobot";
 import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
 import LessonExplanationPanel from "../../components/Learning/LessonExplanationPanel";
+import AiVerdictCard from "../../components/Learning/AiVerdictCard";
+
+import { submitWithAiJudge } from "../../services/judgeService";
+import { buildSubmitProblemText } from "../../services/lessonSubmission";
+import { checkPageCodeFinishes, newRunToken, previewScripts, runJavaScript } from "../../services/javascriptRunner";
 
 import styles from "./JavaScriptCore.module.css";
 
@@ -160,47 +166,6 @@ function sanitizeLearningProgress(progress, content) {
     lastActiveUnitId: validUnitIds.has(progress.lastActiveUnitId)
       ? progress.lastActiveUnitId
       : null,
-  };
-}
-
-/* ====================================================== */
-/* FUTURE CODE RUNNER */
-/* ====================================================== */
-
-/*
-  IMPORTANT
-
-  We are NOT executing student JavaScript in the frontend.
-
-  Later this function becomes the bridge to the backend:
-
-  POST /api/code/run
-
-  {
-    language: "javascript",
-    code,
-    html,
-    validation
-  }
-
-  The rest of this page can stay almost unchanged.
-*/
-
-async function runJavaScriptCode({ code, html, validation }) {
-  void code;
-  void html;
-  void validation;
-
-  return {
-    connected: false,
-
-    passed: false,
-
-    output: [],
-
-    error: null,
-
-    message: "The CodeLand JavaScript runner is not connected yet.",
   };
 }
 
@@ -375,6 +340,15 @@ function JavaScriptCore() {
   const [hintIndex, setHintIndex] = useState(-1);
 
   const [running, setRunning] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+
+  const [aiVerdict, setAiVerdict] = useState(null);
+
+  // The last preview run: the document the iframe shows and the token its console messages carry.
+  const [previewRun, setPreviewRun] = useState(null);
+
+  const previewFrameRef = useRef(null);
 
   const [levelComplete, setLevelComplete] = useState(false);
 
@@ -558,23 +532,7 @@ function JavaScriptCore() {
     return learningProgress.completedChallengeIds.includes(unit.id);
   };
 
-  /*
-    While the backend runner is offline we allow browsing
-    all JavaScript lessons so the frontend can be tested.
-
-    Later:
-    execution.enabled = true
-
-    and sequential locking becomes active automatically.
-  */
-
-  const runnerAvailable = Boolean(content?.execution?.enabled);
-
   const isUnlocked = (unitIndex) => {
-    if (!runnerAvailable) {
-      return true;
-    }
-
     if (unitIndex === 0) {
       return true;
     }
@@ -659,11 +617,6 @@ function JavaScriptCore() {
       ? lessonMission?.hints || []
       : activeUnit?.data?.hints || [];
 
-  const validation =
-    activeUnit?.kind === "lesson"
-      ? lessonMission?.validation
-      : activeUnit?.data?.validation || [];
-
   /* ==================================================== */
   /* LOAD UNIT DRAFT */
   /* ==================================================== */
@@ -680,6 +633,10 @@ function JavaScriptCore() {
     setConsoleLines([]);
 
     setResult(null);
+
+    setAiVerdict(null);
+
+    setPreviewRun(null);
 
     setHintIndex(-1);
 
@@ -851,7 +808,7 @@ function JavaScriptCore() {
   /* ==================================================== */
 
   const handleRunCode = async () => {
-    if (!activeUnit || running) {
+    if (!activeUnit || running || submitting) {
       return;
     }
 
@@ -861,100 +818,105 @@ function JavaScriptCore() {
 
     setConsoleLines([]);
 
-    setLabTab("console");
-
     try {
-      const response = await runJavaScriptCode({
-        code: editorCode,
+      if (starterHtml) {
+        // A lesson with a page: the code runs in the preview, where the student can click and try it.
+        const stopped = await checkPageCodeFinishes(editorCode);
 
-        html: starterHtml,
+        if (stopped) {
+          setLabTab("console");
+          setConsoleLines([{ type: "error", text: stopped }]);
+          setResult({ type: "error", message: "Your code stopped with an error." });
+          return;
+        }
 
-        validation,
-      });
-
-      /*
-          FRONTEND PHASE
-
-          No JavaScript is executed yet.
-
-          We intentionally show the
-          runner status instead.
-        */
-
-      if (!response.connected) {
-        setConsoleLines([
-          {
-            type: "system",
-
-            text: "CodeLand JavaScript Runner",
-          },
-
-          {
-            type: "muted",
-
-            text: "Execution service is not connected yet.",
-          },
-
-          {
-            type: "muted",
-
-            text: "Your code has been saved and is ready for the backend runner.",
-          },
-        ]);
-
+        setPreviewRun({ token: newRunToken(), code: editorCode });
+        setLabTab("preview");
         setResult({
-          type: "offline",
-
-          passed: false,
-
-          message: response.message,
+          type: "info",
+          message: "Your code is running in the Preview. Try it, then press Submit to check it.",
         });
-
         return;
       }
 
-      /*
-          FUTURE BACKEND RESPONSE
+      setLabTab("console");
 
-          {
-            connected: true,
-            passed: true/false,
-            output: [...],
-            error: null
-          }
-        */
+      const { output, error } = await runJavaScript(editorCode);
 
-      const output = Array.isArray(response.output) ? response.output : [];
+      setConsoleLines([
+        ...output,
+        ...(error ? [{ type: "error", text: error }] : []),
+      ]);
 
-      setConsoleLines(
-        output.map((line) => ({
-          type: "output",
-
-          text: String(line),
-        })),
+      setResult(
+        error
+          ? { type: "error", message: "Your code stopped with an error." }
+          : { type: "info", message: "Your code ran. Press Submit when you are ready to check it." },
       );
+    } catch (error) {
+      setConsoleLines([
+        {
+          type: "error",
 
-      if (response.error) {
-        setConsoleLines((current) => [
-          ...current,
+          text: error?.message || "Unable to run your code.",
+        },
+      ]);
 
-          {
-            type: "error",
+      setResult({ type: "error", message: "Unable to run code." });
+    } finally {
+      setRunning(false);
+    }
+  };
 
-            text: response.error,
-          },
-        ]);
-      }
+  /* Console output of a preview run, sent by the preview iframe. */
+  useEffect(() => {
+    if (!previewRun) {
+      return undefined;
+    }
 
-      if (response.passed) {
-        setResult({
-          type: "success",
+    const onMessage = (event) => {
+      if (event.source !== previewFrameRef.current?.contentWindow) return;
+      if (event.data?.codelandRun !== previewRun.token) return;
 
-          passed: true,
+      setConsoleLines((current) =>
+        current.length >= 200
+          ? current
+          : [...current, { type: event.data.type === "error" ? "error" : "output", text: String(event.data.text ?? "") }],
+      );
+    };
 
-          message: "Mission complete!",
-        });
+    window.addEventListener("message", onMessage);
 
+    return () => window.removeEventListener("message", onMessage);
+  }, [previewRun]);
+
+  /* ==================================================== */
+  /* AI SUBMIT */
+  /* ==================================================== */
+
+  const handleSubmitCode = async () => {
+    if (!activeUnit || submitting || running) {
+      return;
+    }
+
+    setSubmitting(true);
+
+    setAiVerdict(null);
+
+    try {
+      const response = await submitWithAiJudge({
+        problemText: buildSubmitProblemText(activeUnit, "JavaScript Core", {
+          language: "JavaScript",
+          pageHtml: starterHtml,
+        }),
+        studentCode: editorCode,
+        lessonId: activeUnit.id,
+        levelId: LEVEL_ID,
+      });
+
+      setAiVerdict(response);
+
+      if (response.verdict === "Accepted") {
         triggerRobotReaction("happy");
 
         setFeedbackEffect((current) => ({
@@ -964,14 +926,6 @@ function JavaScriptCore() {
 
         completeUnit(activeUnit);
       } else {
-        setResult({
-          type: "error",
-
-          passed: false,
-
-          message: response.message || "Your code needs another look.",
-        });
-
         triggerRobotReaction("sad");
 
         setFeedbackEffect((current) => ({
@@ -980,25 +934,15 @@ function JavaScriptCore() {
         }));
       }
     } catch (error) {
-      setConsoleLines([
-        {
-          type: "error",
-
-          text: error?.message || "Unable to reach the code runner.",
-        },
-      ]);
-
-      setResult({
-        type: "error",
-
-        passed: false,
-
-        message: "Unable to run code.",
+      setAiVerdict({
+        verdict: "Run Time Error",
+        failed_scenario: error?.message || "Failed to reach AI Judge service",
+        feedback_ar: "تعذر الاتصال بخدمة التحقق الذكية (AI Judge). تأكد من تشغيل الخادم ثم أعد المحاولة.",
       });
 
       triggerRobotReaction("sad");
     } finally {
-      setRunning(false);
+      setSubmitting(false);
     }
   };
 
@@ -1051,9 +995,7 @@ function JavaScriptCore() {
       ? "Great work! Your JavaScript logic passed."
       : robotReaction.type === "sad"
         ? "Almost there. Check the mission and try again."
-        : runnerAvailable
-          ? "Write your JavaScript, then run it when you're ready."
-          : "JavaScript Lab is ready. The backend runner comes next.";
+        : "Run your JavaScript to try it, then Submit it to be checked.";
 
   /* ==================================================== */
   /* LINE NUMBERS */
@@ -1446,23 +1388,6 @@ function JavaScriptCore() {
                   </div>
                 )}
 
-                {/* BACKEND NOTICE */}
-
-                {!runnerAvailable && (
-                  <div className={styles.runnerNotice}>
-                    <Terminal size={17} />
-
-                    <div>
-                      <strong>Code Runner Offline</strong>
-
-                      <p>
-                        You can write and save your JavaScript now. Execution
-                        will be connected to the backend runner later.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
                 {/* HINT */}
 
                 <div className={styles.hintArea}>
@@ -1496,16 +1421,9 @@ function JavaScriptCore() {
               <strong>CodeLand Runner</strong>
             </div>
 
-            <div
-              className={
-                runnerAvailable
-                  ? styles.runnerStatusOnline
-                  : styles.runnerStatusOffline
-              }
-            >
+            <div className={styles.runnerStatusOnline}>
               <i />
-
-              {runnerAvailable ? "Runner Online" : "Runner Offline"}
+              Runner Online
             </div>
 
             <button
@@ -1624,11 +1542,25 @@ function JavaScriptCore() {
                   <span>codeland.preview</span>
                 </div>
 
-                <iframe
-                  title="JavaScript lesson preview"
-                  sandbox=""
-                  srcDoc={createPreviewDocument(starterHtml)}
-                />
+                {previewRun ? (
+                  // allow-scripts without allow-same-origin: the student's code cannot reach this
+                  // page, its storage or the login token.
+                  <iframe
+                    key={previewRun.token}
+                    ref={previewFrameRef}
+                    title="JavaScript lesson preview"
+                    sandbox="allow-scripts"
+                    srcDoc={createPreviewDocument(
+                      starterHtml + previewScripts(previewRun.code, previewRun.token),
+                    )}
+                  />
+                ) : (
+                  <iframe
+                    title="JavaScript lesson preview"
+                    sandbox=""
+                    srcDoc={createPreviewDocument(starterHtml)}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -1640,14 +1572,14 @@ function JavaScriptCore() {
               className={`${styles.result} ${
                 result.type === "success"
                   ? styles.resultSuccess
-                  : result.type === "offline"
+                  : result.type === "info"
                     ? styles.resultOffline
                     : styles.resultError
               }`}
             >
               {result.type === "success" ? (
                 <CheckCircle2 size={17} />
-              ) : result.type === "offline" ? (
+              ) : result.type === "info" ? (
                 <Terminal size={17} />
               ) : (
                 <XCircle size={17} />
@@ -1655,9 +1587,9 @@ function JavaScriptCore() {
 
               <div>
                 <strong>
-                  {result.type === "offline"
-                    ? "Runner not connected"
-                    : result.passed
+                  {result.type === "info"
+                    ? "Code ran"
+                    : result.type === "success"
                       ? "Mission complete"
                       : "Check your code"}
                 </strong>
@@ -1666,6 +1598,8 @@ function JavaScriptCore() {
               </div>
             </div>
           )}
+
+          <AiVerdictCard verdict={aiVerdict} onClose={() => setAiVerdict(null)} />
 
           {/* FOOTER */}
 
@@ -1676,27 +1610,40 @@ function JavaScriptCore() {
               <strong>{activeUnit?.data?.xp || 0} XP</strong>
             </div>
 
-            {isCompleted(activeUnit) ? (
-              <button
-                type="button"
-                className={styles.continueButton}
-                onClick={handleContinue}
-              >
-                Continue
-                <ChevronRight size={15} />
-              </button>
-            ) : (
+            <div className={styles.footerActions}>
               <button
                 type="button"
                 className={styles.runButton}
-                disabled={running}
+                disabled={running || submitting}
                 onClick={handleRunCode}
               >
-                <Play size={15} fill="currentColor" />
+                {running ? <Loader2 size={15} className={styles.spin} /> : <Play size={15} fill="currentColor" />}
 
-                {running ? "Running..." : "Run Code"}
+                {running ? "Running..." : "Run"}
               </button>
-            )}
+
+              {isCompleted(activeUnit) ? (
+                <button
+                  type="button"
+                  className={styles.continueButton}
+                  onClick={handleContinue}
+                >
+                  Continue
+                  <ChevronRight size={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.submitButton}
+                  disabled={running || submitting}
+                  onClick={handleSubmitCode}
+                >
+                  {submitting ? <Loader2 size={15} className={styles.spin} /> : <CheckCircle2 size={15} />}
+
+                  {submitting ? "Submitting..." : "Submit"}
+                </button>
+              )}
+            </div>
           </div>
         </section>
       </section>

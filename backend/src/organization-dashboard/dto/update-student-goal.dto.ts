@@ -1,6 +1,6 @@
 import { IsNumber, Max, Min } from 'class-validator';
 
-export class UpdateChildGoalDto {
+export class UpdateStudentGoalDto {
   @IsNumber()
   @Min(1)
   @Max(40)

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import HubLayout from "../../components/Hub/HubLayout";
 
-export default function ParentCurriculum() {
+export default function OrganizationCurriculum() {
   const tracks = [
     {
       id: "algo",
@@ -39,7 +39,7 @@ export default function ParentCurriculum() {
         "Mathematical and computational decomposition",
         "Step-by-step debugging and test case verification"
       ],
-      parentBenefit:
+      organizationBenefit:
         "Strengthens school mathematics, spatial reasoning, and critical thinking with intuitive 3D visual analogies."
     },
     {
@@ -63,7 +63,7 @@ export default function ParentCurriculum() {
         "Interactive UI architecture and user experience",
         "Hands-on project development from concept to reality"
       ],
-      parentBenefit:
+      organizationBenefit:
         "Kids see instant visual results for every line of code they write, building deep confidence and creative drive."
     },
     {
@@ -90,7 +90,7 @@ export default function ParentCurriculum() {
         "High-performance memory management",
         "Strict type systems and software engineering rigor"
       ],
-      parentBenefit:
+      organizationBenefit:
         "Prepares students for advanced high-school computer science (AP CS), engineering competitions, and robotics."
     }
   ];
@@ -108,7 +108,7 @@ export default function ParentCurriculum() {
             cognitive skills, and real-world outcomes of each curriculum track.
           </p>
         </div>
-        <Link to="/parent/dashboard" className="hub-btn ghost">
+        <Link to="/organization/dashboard" className="hub-btn ghost">
           Back to Dashboard <ArrowRight size={14} />
         </Link>
       </div>
@@ -285,7 +285,7 @@ export default function ParentCurriculum() {
                     💡 Why It Matters for Your Students
                   </strong>
                   <p style={{ margin: 0, fontSize: "12px", color: "#94a3b8", lineHeight: "1.6" }}>
-                    {track.parentBenefit}
+                    {track.organizationBenefit}
                   </p>
                 </div>
               </div>

@@ -94,7 +94,7 @@ const MEDAL_UI = [
 export default function WeeklyContest() {
   const [currentUser] = useState(getUser);
   const role = (currentUser?.role || "").toLowerCase();
-  const isStudent = role === "student" || role === "child";
+  const isStudent = role === "student";
   const [searchParams] = useSearchParams();
 
   // "roster" | "arena" | "podium" | "history" | "rules"
