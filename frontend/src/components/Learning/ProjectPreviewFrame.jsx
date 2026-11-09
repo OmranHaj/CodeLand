@@ -1,60 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import React from "react";
-import { createRoot } from "react-dom/client";
-import * as LucideIcons from "lucide-react";
-import { transform } from "@babel/standalone";
+import { compileReact, loadReactRuntime } from "../../services/reactRunner";
+import { newRunToken } from "../../services/javascriptRunner";
+import {
+  checkProjectCodeFinishes,
+  PREVIEW_MESSAGE_SOURCE,
+  projectPreviewDocument,
+} from "../../services/projectPreview";
 
-const PREVIEW_BASE_CSS = `
-  :root {
-    color-scheme: dark;
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background: #0b0d14;
-    color: #f7f8fc;
-  }
-
-  * {
-    box-sizing: border-box;
-  }
-
-  html,
-  body,
-  #root {
-    min-height: 100%;
-    margin: 0;
-  }
-
-  body {
-    min-height: 100vh;
-    padding: 24px;
-    background:
-      radial-gradient(circle at 15% 0%, rgba(255, 207, 90, 0.08), transparent 28%),
-      #0b0d14;
-  }
-
-  button,
-  input,
-  textarea,
-  select {
-    font: inherit;
-  }
-`;
-
-function resolveExport(moduleValue) {
-  if (!moduleValue) {
-    return null;
-  }
-
-  if (typeof moduleValue === "function") {
-    return moduleValue;
-  }
-
-  if (typeof moduleValue.default === "function") {
-    return moduleValue.default;
-  }
-
-  return null;
-}
-
+/*
+  The student's project runs in a sandboxed iframe with no access to the site (no
+  allow-same-origin), after a first render in the sandbox Worker that stops a loop that never
+  ends. The iframe reports "success" or "error" back over postMessage.
+*/
 function ProjectPreviewFrame({
   code,
   css = "",
@@ -63,158 +20,78 @@ function ProjectPreviewFrame({
   onStatusChange,
 }) {
   const iframeRef = useRef(null);
-  const rootRef = useRef(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+  const [previewDocument, setPreviewDocument] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const iframe = iframeRef.current;
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
 
-    if (!iframe) {
-      return undefined;
-    }
-
+  useEffect(() => {
     let cancelled = false;
+    const token = newRunToken();
 
     function report(status) {
       if (!cancelled) {
-        onStatusChange?.(status);
+        onStatusChangeRef.current?.(status);
       }
     }
 
-    function renderPreview() {
+    function fail(message) {
+      if (cancelled) {
+        return;
+      }
+
+      setError(message);
+      report({ state: "error", message });
+    }
+
+    function handleMessage(event) {
+      const data = event.data;
+
+      if (
+        event.source !== iframeRef.current?.contentWindow ||
+        data?.source !== PREVIEW_MESSAGE_SOURCE ||
+        data.token !== token
+      ) {
+        return;
+      }
+
+      if (data.state === "error") {
+        fail(String(data.message || "The preview could not be rendered."));
+      } else {
+        report({ state: "success", message: "Preview ready" });
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+
+    async function renderPreview() {
+      setError("");
+      setPreviewDocument("");
+      report({ state: "running", message: "Compiling preview..." });
+
       try {
-        setError("");
-        report({
-          state: "running",
-          message: "Compiling preview...",
-        });
+        const compiled = await compileReact(code || "");
+        const stopped = await checkProjectCodeFinishes(compiled);
 
-        const document = iframe.contentDocument;
-
-        if (!document) {
-          throw new Error("Preview document is not available.");
+        if (stopped) {
+          fail(stopped);
+          return;
         }
 
-        rootRef.current?.unmount();
-        rootRef.current = null;
+        const runtime = await loadReactRuntime();
 
-        document.open();
-
-        document.write(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1"
-    />
-    <style>
-      ${PREVIEW_BASE_CSS}
-      ${css || ""}
-    </style>
-  </head>
-
-  <body>
-    <div id="root"></div>
-  </body>
-</html>`);
-
-        document.close();
-
-        const result = transform(code || "", {
-          filename: "CodeLandProject.jsx",
-
-          sourceType: "module",
-
-          presets: [
-            [
-              "env",
-              {
-                modules: "commonjs",
-              },
-            ],
-
-            [
-              "react",
-              {
-                runtime: "classic",
-              },
-            ],
-          ],
-        });
-
-        const module = {
-          exports: {},
-        };
-
-        const exports = module.exports;
-
-        function localRequire(name) {
-          if (name === "react") {
-            return React;
-          }
-
-          if (name === "lucide-react") {
-            return LucideIcons;
-          }
-
-          throw new Error(
-            `Preview import "${name}" is not supported yet. ` +
-              "Use React or lucide-react in this lab.",
-          );
+        if (!cancelled) {
+          setPreviewDocument(projectPreviewDocument({ runtime, compiled, css, token }));
         }
-
-        const execute = new Function(
-          "React",
-          "require",
-          "module",
-          "exports",
-          `${result.code}
-//# sourceURL=codeland-project-preview.js`,
-        );
-
-        execute(React, localRequire, module, exports);
-
-        const PreviewComponent =
-          resolveExport(module.exports) || resolveExport(exports);
-
-        if (!PreviewComponent) {
-          throw new Error(
-            "No default React component was found. " +
-              "Add `export default YourComponent;` to your JSX.",
-          );
-        }
-
-        const mountNode = document.getElementById("root");
-
-        if (!mountNode) {
-          throw new Error("Preview mount node could not be created.");
-        }
-
-        const root = createRoot(mountNode);
-
-        root.render(React.createElement(PreviewComponent));
-
-        rootRef.current = root;
-
-        report({
-          state: "success",
-          message: "Preview ready",
-        });
       } catch (previewError) {
-        console.error("[CodeLand Project Preview]", previewError);
-
-        const message =
+        fail(
           previewError instanceof Error
-            ? previewError.message
-            : "The preview could not be rendered.";
-
-        setError(message);
-
-        report({
-          state: "error",
-          message,
-        });
+            ? `${previewError.name}: ${previewError.message}`
+            : "The preview could not be rendered.",
+        );
       }
     }
 
@@ -222,11 +99,9 @@ function ProjectPreviewFrame({
 
     return () => {
       cancelled = true;
-
-      rootRef.current?.unmount();
-      rootRef.current = null;
+      window.removeEventListener("message", handleMessage);
     };
-  }, [code, css, runKey, onStatusChange]);
+  }, [code, css, runKey]);
 
   return (
     <div
@@ -239,7 +114,8 @@ function ProjectPreviewFrame({
       <iframe
         ref={iframeRef}
         title={title}
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts"
+        srcDoc={previewDocument}
         style={{
           display: "block",
           width: "100%",

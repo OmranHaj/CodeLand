@@ -3121,6 +3121,12 @@
   transform: translateX(2px);
 }
 
+.projectButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .projectButtonActive {
   border-color: rgba(255, 207, 90, 0.18);
   background: linear-gradient(

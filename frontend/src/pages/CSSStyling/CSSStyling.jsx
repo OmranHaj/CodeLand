@@ -965,9 +965,10 @@ function CSSStyling() {
       result: runCssValidation(cssCode, requirement.validation),
     }));
 
-    const passed = requirementResults.every(
-      (requirement) => requirement.result.passed,
-    );
+    // A challenge with no checks must not pass an empty answer.
+    const passed =
+      requirementResults.length > 0 &&
+      requirementResults.every((requirement) => requirement.result.passed);
 
     setResult({
       passed,

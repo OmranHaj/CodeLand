@@ -35,6 +35,10 @@ interface RemoteExecutionResult {
 }
 
 const JUDGE0_URL = 'https://ce.judge0.com';
+// Judge0 is called with base64 so any bytes survive: without it, output it cannot send as
+// UTF-8 text (GCC's curly quotes in every compile error, for one) makes it answer 400.
+const toBase64 = (text: string) => Buffer.from(text || '', 'utf-8').toString('base64');
+const fromBase64 = (text: string | null | undefined) => (text ? Buffer.from(text, 'base64').toString('utf-8') : '');
 // Judge0's default MAX_SUBMISSION_BATCH_SIZE.
 const JUDGE0_BATCH_SIZE = 20;
 const JUDGE0_BATCH_POLL_MS = 1000;
@@ -144,7 +148,7 @@ export class JudgeService {
     memoryLimit: number,
   ): Promise<RemoteExecutionResult> {
     const languageId = this.judge0Languages[language] || 54;
-    const url = `${JUDGE0_URL}/submissions/?base64_encoded=false&wait=true`;
+    const url = `${JUDGE0_URL}/submissions/?base64_encoded=true&wait=true`;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.httpTimeoutMs);
@@ -155,9 +159,9 @@ export class JudgeService {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          source_code: code,
+          source_code: toBase64(code),
           language_id: languageId,
-          stdin: stdin || '',
+          stdin: toBase64(stdin),
           cpu_time_limit: timeLimit || 2.0,
           memory_limit: (memoryLimit || 128) * 1024,
         }),
@@ -167,7 +171,14 @@ export class JudgeService {
         throw new Error(`Judge0 responded with status ${res.status}`);
       }
 
-      return this.mapJudge0Result(await res.json());
+      const data = await res.json();
+      return this.mapJudge0Result({
+        ...data,
+        stdout: fromBase64(data.stdout),
+        stderr: fromBase64(data.stderr),
+        compile_output: fromBase64(data.compile_output),
+        message: fromBase64(data.message),
+      });
     } finally {
       clearTimeout(timeoutId);
     }
@@ -264,8 +275,6 @@ export class JudgeService {
     memoryLimit: number,
   ): Promise<RemoteExecutionResult[]> {
     const languageId = this.judge0Languages[language] || 54;
-    const b64 = (text: string) => Buffer.from(text || '', 'utf-8').toString('base64');
-    const unb64 = (text: string | null) => (text ? Buffer.from(text, 'base64').toString('utf-8') : '');
 
     const fetchJson = async (url: string, init?: RequestInit) => {
       const controller = new AbortController();
@@ -287,9 +296,9 @@ export class JudgeService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           submissions: stdins.map((stdin) => ({
-            source_code: b64(code),
+            source_code: toBase64(code),
             language_id: languageId,
-            stdin: b64(stdin),
+            stdin: toBase64(stdin),
             cpu_time_limit: timeLimit || 2.0,
             memory_limit: (memoryLimit || 128) * 1024,
           })),
@@ -313,10 +322,10 @@ export class JudgeService {
         return submissions.map((s: any) =>
           this.mapJudge0Result({
             ...s,
-            stdout: unb64(s.stdout),
-            stderr: unb64(s.stderr),
-            compile_output: unb64(s.compile_output),
-            message: unb64(s.message),
+            stdout: fromBase64(s.stdout),
+            stderr: fromBase64(s.stderr),
+            compile_output: fromBase64(s.compile_output),
+            message: fromBase64(s.message),
           }),
         );
       }

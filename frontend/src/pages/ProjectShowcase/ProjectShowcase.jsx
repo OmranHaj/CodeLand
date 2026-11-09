@@ -10,6 +10,7 @@ import {
   Code2,
   Eye,
   FileCode2,
+  LockKeyhole,
   Palette,
   Play,
   Rocket,
@@ -1083,7 +1084,20 @@ function ProjectShowcase() {
   /* ACTIONS */
   /* ====================================================== */
 
+  // The five projects are open from the start; the final build opens once they are complete.
+  function isUnitLocked(unit) {
+    return (
+      unit.isFinal &&
+      !progress.completed[unit.id] &&
+      units.some((other) => !other.isFinal && !progress.completed[other.id])
+    );
+  }
+
   function selectUnit(unit) {
+    if (isUnitLocked(unit)) {
+      return;
+    }
+
     setActiveUnitId(unit.id);
 
     setLabTab("code");
@@ -1699,6 +1713,8 @@ function ProjectShowcase() {
 
               const complete = Boolean(progress.completed[unit.id]);
 
+              const locked = isUnitLocked(unit);
+
               return (
                 <button
                   key={unit.id}
@@ -1707,10 +1723,14 @@ function ProjectShowcase() {
                     active ? styles.projectButtonActive : ""
                   } ${unit.isFinal ? styles.projectButtonFinal : ""}`}
                   onClick={() => selectUnit(unit)}
+                  disabled={locked}
+                  title={locked ? "Complete the five projects to unlock the final build" : undefined}
                 >
                   <div className={styles.projectNumber}>
                     {complete ? (
                       <Check size={14} />
+                    ) : locked ? (
+                      <LockKeyhole size={14} />
                     ) : unit.isFinal ? (
                       <Trophy size={14} />
                     ) : (

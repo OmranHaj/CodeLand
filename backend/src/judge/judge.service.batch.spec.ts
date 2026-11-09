@@ -94,3 +94,43 @@ describe('JudgeService.executeBatch', () => {
     expect(results).toHaveLength(25);
   });
 });
+
+describe('JudgeService.executeCode (single run)', () => {
+  let service: JudgeService;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    service = new JudgeService({} as PrismaService, {} as LearningService);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends base64 to Judge0 so a compile error with curly quotes comes back instead of a 400', async () => {
+    const error = "main.cpp:4:30: error: expected ‘;’ before ‘return’";
+    fetchMock.mockResolvedValueOnce(json({ status: { id: 6 }, stdout: null, compile_output: b64(error) }));
+
+    const result = await service.executeCode('int main() { return 0 }', 'cpp', 'é 1');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toContain('/submissions/?base64_encoded=true&wait=true');
+    const body = JSON.parse(init.body);
+    expect(Buffer.from(body.source_code, 'base64').toString()).toBe('int main() { return 0 }');
+    expect(Buffer.from(body.stdin, 'base64').toString()).toBe('é 1');
+    expect(result.status).toBe('COMPILATION_ERROR');
+    expect(result.compileError).toBe(error);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('decodes non-ASCII program output', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: { id: 3 }, stdout: b64('مرحبا CodeLand\n'), time: '0.01' }));
+
+    const result = await service.executeCode('code', 'cpp');
+
+    expect(result.status).toBe('SUCCESS');
+    expect(result.stdout).toBe('مرحبا CodeLand\n');
+  });
+});

@@ -849,6 +849,22 @@ export const HTML_FOUNDATIONS_CONTENT = {
 
       status: "published",
 
+      requirements: [
+        {
+          id: "section-heading",
+
+          text: "Add an h2 heading that says My First Section.",
+
+          validation: {
+            type: "htmlContainsText",
+
+            selector: "h2",
+
+            expectedText: "My First Section",
+          },
+        },
+      ],
+
       blocks: [
         {
           id: "headings-paragraphs-text",

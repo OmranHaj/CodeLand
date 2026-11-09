@@ -137,6 +137,36 @@ async function getMockLevelContent(levelId) {
   return normalizeLevelContent(content);
 }
 
+/*
+  The database keeps no checks for the HTML and CSS challenges (their tasks are empty),
+  so each challenge without requirements takes them from the local content by slug.
+  Without this, an empty answer would pass.
+*/
+function withLocalChecks(content, levelId) {
+  const local = MOCK_LEVEL_CONTENT[levelId];
+
+  if (!local || !Array.isArray(content?.challenges)) {
+    return content;
+  }
+
+  const localChallenges = new Map(
+    (local.challenges || []).map((challenge) => [challenge.slug || challenge.id, challenge]),
+  );
+
+  return {
+    ...content,
+    challenges: content.challenges.map((challenge) => {
+      if (Array.isArray(challenge.requirements) && challenge.requirements.length > 0) {
+        return challenge;
+      }
+
+      const requirements = localChallenges.get(challenge.slug || challenge.id)?.requirements;
+
+      return requirements?.length ? { ...challenge, requirements } : challenge;
+    }),
+  };
+}
+
 /* ====================================================== */
 /* REAL API */
 /* ====================================================== */
@@ -184,7 +214,7 @@ async function requestLevelContent(levelId) {
 
     const content = data?.level || data?.data || data;
 
-    return normalizeLevelContent(content);
+    return normalizeLevelContent(withLocalChecks(content, normalizedLevelId));
   } catch (error) {
     /*
     // MOCK DATA: Commented out to serve only from PostgreSQL database

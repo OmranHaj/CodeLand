@@ -528,8 +528,21 @@ function HTMLFoundations() {
     return learningProgress.completedChallengeIds.includes(unit.id);
   };
 
-  const isUnlocked = () => {
-    return true;
+  const isUnlocked = (unitIndex) => {
+    const lessonCount = content?.lessons?.length || 0;
+
+    /*
+    All HTML lessons are available from the beginning.
+  */
+    if (unitIndex < lessonCount) {
+      return true;
+    }
+
+    /*
+    Challenges still follow normal progression:
+    all previous lessons/challenges must be completed.
+  */
+    return units.slice(0, unitIndex).every((unit) => isCompleted(unit));
   };
 
   const activeUnit = useMemo(
@@ -824,9 +837,10 @@ function HTMLFoundations() {
       result: runValidation(editorCode, requirement.validation),
     }));
 
-    const passed = requirementResults.every(
-      (requirement) => requirement.result.passed,
-    );
+    // A challenge with no checks must not pass an empty answer.
+    const passed =
+      requirementResults.length > 0 &&
+      requirementResults.every((requirement) => requirement.result.passed);
 
     setResult({
       passed,

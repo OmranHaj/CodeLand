@@ -12,7 +12,7 @@ import { consoleBridgeScript, inlineScript } from "./javascriptRunner.js";
 
 const RUN_TIMEOUT_MS = 2000;
 
-const ONLY_REACT = `function (name) {
+export const ONLY_REACT = `function (name) {
   if (name === "react") return React;
   throw new Error('Only "react" can be imported in this lesson (not "' + name + '").');
 }`;

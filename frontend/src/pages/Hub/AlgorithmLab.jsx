@@ -320,6 +320,10 @@ export default function AlgorithmLab() {
           saveAlgoWorldProgress(userId, nextProgress);
           recordLessonCompletion(currentSector.id, currentLesson.id, LESSON_XP, "lesson");
         }
+
+        // Passing code is the lesson's Mastery Test, a challenge of its own on the server
+        // ("<lesson id>-quiz"); without it a finished sector stays at 50%.
+        recordLessonCompletion(currentSector.id, `${currentLesson.id}-quiz`, LESSON_XP, "challenge");
       } else {
         setRobotReaction("sad");
         setRobotKey((prev) => prev + 1);
