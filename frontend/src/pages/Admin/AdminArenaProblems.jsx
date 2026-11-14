@@ -59,6 +59,8 @@ const STAGE_TAGS = {
   archived: ["modified", "ARCHIVED"],
 };
 
+const LIVE_REGENERATE_MESSAGE = "This contest is live — regenerate it after it closes (20:00), so students keep their problems.";
+
 /** ISO -> value for <input type="datetime-local"> in the admin's local time. */
 function toLocalInput(iso) {
   if (!iso) return "";
@@ -243,6 +245,9 @@ export default function AdminArenaProblems() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const contestById = useMemo(() => new Map(contests.map((c) => [c.id, c])), [contests]);
+  // Regenerating turns a set back into drafts, so the server refuses it while that contest is live.
+  const isSetLive = (set) => set?.contest?.status === "CURRENT" && set.contest.stage === "live";
+
   // Generating archives the current contest, so the server refuses it while one is live.
   const liveContest = useMemo(
     () => contests.find((c) => c.status === "CURRENT" && c.stage === "live") || null,
@@ -358,6 +363,10 @@ export default function AdminArenaProblems() {
   };
 
   const handleSetRegenerate = (set) => {
+    if (isSetLive(set)) {
+      notify(LIVE_REGENERATE_MESSAGE, "error");
+      return;
+    }
     if (set.attempts > 0) {
       notify("Students already attempted this set — generate a new set instead.", "error");
       return;
@@ -618,7 +627,8 @@ export default function AdminArenaProblems() {
                               type="button"
                               className="admin-btn secondary"
                               onClick={() => handleSetRegenerate(set)}
-                              disabled={Boolean(busyAction)}
+                              disabled={Boolean(busyAction) || isSetLive(set)}
+                              title={isSetLive(set) ? LIVE_REGENERATE_MESSAGE : undefined}
                             >
                               <RefreshCw size={14} /> Regenerate set
                             </button>
@@ -866,7 +876,8 @@ export default function AdminArenaProblems() {
                       type="button"
                       className="admin-btn secondary"
                       onClick={() => handleSetRegenerate(previewSet)}
-                      disabled={!preview.title || Boolean(busyAction)}
+                      disabled={!preview.title || Boolean(busyAction) || isSetLive(previewSet)}
+                      title={isSetLive(previewSet) ? LIVE_REGENERATE_MESSAGE : undefined}
                     >
                       <RefreshCw size={14} />
                       <span>Regenerate set</span>

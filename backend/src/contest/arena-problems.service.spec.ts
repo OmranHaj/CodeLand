@@ -390,6 +390,28 @@ describe('ArenaProblemsService', () => {
       expect(generator.generateContest).not.toHaveBeenCalled();
     });
 
+    it('refuses to regenerate while the contest is live, before calling the generator', async () => {
+      prisma.arenaProblem.findMany = vi.fn().mockResolvedValue([problem({ status: 'PUBLISHED' })]);
+      contests.stageOf.mockReturnValue('live');
+      await expect(service.regenerateBatch('admin-1', 'b-1', {})).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(generator.generateContest).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing when the contest went live while the set was regenerating', async () => {
+      prisma.arenaProblem.findMany = vi.fn().mockResolvedValue([problem({ status: 'PUBLISHED' })]);
+      prisma.arenaProblem.update = vi.fn();
+      generator.generateContest.mockResolvedValue(generatedSet());
+      contests.stageOf.mockReturnValueOnce('upcoming').mockReturnValueOnce('live');
+      await expect(service.regenerateBatch('admin-1', 'b-1', {})).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(prisma.arenaProblem.update).not.toHaveBeenCalled();
+      expect(prisma.arenaProblem.create).not.toHaveBeenCalled();
+    });
+
     it('regenerates the set in place: existing tier rows are updated, not duplicated', async () => {
       const existing = [25, 50, 75, 100, 125, 150].map((xp, i) =>
         problem({ id: `p-${i}`, xp, difficultyIndex: i, status: 'PUBLISHED' }),

@@ -201,12 +201,25 @@ export class ArenaProblemsService {
     if (contest.status !== 'CURRENT') {
       throw new ConflictException('Archived contests cannot be regenerated.');
     }
+    // Regenerating turns the set back into drafts, so never while the contest is running
+    // (checked before the generator is called, so nothing is spent on a refused request).
+    if (this.contests.stageOf(contest) === 'live') {
+      throw new ConflictException(
+        'This contest is live right now. Regenerate it after it closes, so students keep their problems.',
+      );
+    }
     await this.assertBatchHasNoAttempts(batchId);
 
     const description = dto.description?.trim() || contest.story || existing[0].sourceDescription;
     const generated = await this.generator.generateContest(description);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      // Generation takes minutes: the contest may have started in the meantime.
+      if (this.contests.stageOf(contest) === 'live') {
+        throw new ConflictException(
+          'The contest started while the set was regenerating. Nothing was changed.',
+        );
+      }
       // Re-check inside the transaction in case a student started meanwhile.
       const attempts = await tx.arenaProblemAttempt.count({ where: { problem: { batchId } } });
       if (attempts > 0) {
