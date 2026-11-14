@@ -95,6 +95,8 @@ export default function WeeklyContest() {
   const [currentUser] = useState(getUser);
   const role = (currentUser?.role || "").toLowerCase();
   const isStudent = role === "student";
+  // Admins can open and try the published contest at any time; nothing they do is recorded.
+  const isAdmin = role === "admin" || role === "superadmin";
   const [searchParams] = useSearchParams();
 
   // "roster" | "arena" | "podium" | "history" | "rules"
@@ -1630,7 +1632,7 @@ export default function WeeklyContest() {
             <div className="wc-admin-bar wc-reveal">
               <span>
                 <ShieldCheck size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
-                Admin view — registration and submissions are for students. The schedule is set and enforced on the server.
+                Admin view — you can try the published contest at any time from Story Arena; nothing you do is saved. Registration is for students.
               </span>
               <Link to="/admin/arena">Manage contest & schedule →</Link>
             </div>
@@ -1803,7 +1805,7 @@ export default function WeeklyContest() {
                       {id === "arena" && stage === "live" && (
                         <span style={{ color: "#4ade80", fontSize: 8, fontWeight: 900 }}>LIVE</span>
                       )}
-                      {id === "arena" && (stage === "upcoming" || stage === "unscheduled") && <Lock size={10} />}
+                      {id === "arena" && !isAdmin && (stage === "upcoming" || stage === "unscheduled") && <Lock size={10} />}
                     </button>
                   ))}
                 </div>
@@ -1929,7 +1931,7 @@ export default function WeeklyContest() {
                         week's contest, it will appear here with its countdown.
                       </p>
                     </div>
-                  ) : stage === "upcoming" || stage === "unscheduled" ? (
+                  ) : !isAdmin && (stage === "upcoming" || stage === "unscheduled") ? (
                     <div className="wc-vault">
                       <div className="wc-vault-emblem">
                         <div className="wc-lock-core"><Lock size={30} /></div>
@@ -1980,7 +1982,15 @@ export default function WeeklyContest() {
                     </div>
                   ) : (
                     <div className="wc-arena-wrap">
-                      {stage !== "live" ? (
+                      {isAdmin ? (
+                        <div className="wc-admin-bar" style={{ marginBottom: 12 }}>
+                          <span>
+                            <ShieldAlert size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                            Admin preview — open, run and submit any sector at any time. Nothing is saved: no XP,
+                            standings or medals, and students are not affected.
+                          </span>
+                        </div>
+                      ) : stage !== "live" ? (
                         <div className="wc-admin-bar" style={{ marginBottom: 12 }}>
                           <span>
                             <Clock size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
@@ -2003,7 +2013,7 @@ export default function WeeklyContest() {
                       <ContestStoryArena
                         key={contest.id}
                         user={currentUser}
-                        readOnly={stage !== "live" || (isStudent && !isRegistered)}
+                        readOnly={!isAdmin && (stage !== "live" || (isStudent && !isRegistered))}
                         onProgress={() => loadStandings(contest.id)}
                         onContestComplete={handleContestFinish}
                       />

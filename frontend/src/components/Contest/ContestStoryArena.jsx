@@ -2003,6 +2003,8 @@ function writeStoredValue(key, value) {
 export default function ContestStoryArena({ onContestComplete, onProgress, user, contestId, readOnly = false }) {
   const role = (user?.role || "").toLowerCase();
   const isStudent = role === "student";
+  // Admins preview the contest: they can try every sector at any time; the server records nothing.
+  const isAdmin = role === "admin" || role === "superadmin";
 
   // ---------------- data from the backend ----------------
   const [problems, setProblems] = useState([]);
@@ -2060,10 +2062,13 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
   const progress = activeChapter?.progress || activeSummary?.progress || {};
   const isChapterCompleted = Boolean(progress.solved);
   // The server decides (live window + registration); readOnly is the page's own hint.
-  const canSubmit = isStudent && !readOnly && activeChapter?.competition?.canSubmit !== false;
+  const canSubmit = isAdmin
+    ? Boolean(activeChapter?.competition?.preview)
+    : isStudent && !readOnly && activeChapter?.competition?.canSubmit !== false;
   const contestStage = activeChapter?.competition?.stage;
   // Hints are free only once the contest is over; while live they cost XP and need registration.
-  const freeHints = contestStage ? contestStage === "ended" || contestStage === "archived" : readOnly && Boolean(contestId);
+  const freeHints =
+    isAdmin || (contestStage ? contestStage === "ended" || contestStage === "archived" : readOnly && Boolean(contestId));
 
   // Load full details (statement, examples, image…) for the active sector.
   useEffect(() => {
@@ -2235,7 +2240,9 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
         );
       }
       if (res.verdict === "Accepted") {
-        if (res.xpAwarded > 0) {
+        if (res.preview) {
+          logs.push({ type: "success", text: "✓ Accepted — admin preview, nothing was saved (no XP, standings or medals)." });
+        } else if (res.xpAwarded > 0) {
           logs.push({ type: "success", text: `🎉 SECTOR ${String(activeChapterIndex + 1).padStart(2, "0")} CLEARED!` });
           logs.push({
             type: "score",
@@ -2742,9 +2749,13 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                       </div>
                     ) : freeHints ? (
                       <div className="hint-box">
-                        <h4><Lock size={14} /> PRACTICE MODE</h4>
-                        <p>This contest is over, so the hint is free — no XP is involved anymore.</p>
-                        <button type="button" className="hint-btn" onClick={handleRevealHint} disabled={hintBusy || !isStudent}>
+                        <h4><Lock size={14} /> {isAdmin ? "ADMIN PREVIEW" : "PRACTICE MODE"}</h4>
+                        <p>
+                          {isAdmin
+                            ? "The hint is free in the preview — nothing is recorded."
+                            : "This contest is over, so the hint is free — no XP is involved anymore."}
+                        </p>
+                        <button type="button" className="hint-btn" onClick={handleRevealHint} disabled={hintBusy || !(isStudent || isAdmin)}>
                           <HelpCircle size={14} /> {hintBusy ? "Revealing…" : "Show Hint"}
                         </button>
                       </div>
@@ -2903,10 +2914,15 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                   <CheckCircle2 size={15} />
                   <span><b>VERIFIED</b> +{formatXp(progress.earnedXp)} XP earned.</span>
                 </>
+              ) : isAdmin ? (
+                <>
+                  <ShieldAlert size={15} />
+                  <span>Admin preview — try any sector; nothing is saved (no XP, standings or medals).</span>
+                </>
               ) : !isStudent ? (
                 <>
                   <ShieldAlert size={15} />
-                  <span>Admin preview — only students can run and submit.</span>
+                  <span>Only students can run and submit.</span>
                 </>
               ) : !canSubmit ? (
                 <>
@@ -2923,7 +2939,7 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
             <div className="action-buttons">
               <button
                 type="button"
-                disabled={isRunning || !isStudent || !activeChapter || !code.trim()}
+                disabled={isRunning || !(isStudent || isAdmin) || !activeChapter || !code.trim()}
                 onClick={() => handleExecute(false)}
                 className="test-button"
               >

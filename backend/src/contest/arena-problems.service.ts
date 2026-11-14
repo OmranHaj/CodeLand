@@ -367,11 +367,12 @@ export class ArenaProblemsService {
    * Published problems of a contest (the current one by default). Empty until
    * the contest's live window opens, so nobody can read the problems early.
    */
-  async listPublished(userId: string, contestId?: string) {
+  /** `preview`: an admin trying the contest — problems are shown whatever the contest window. */
+  async listPublished(userId: string, contestId?: string, preview = false) {
     const contest = contestId
       ? await this.contests.findContestOrThrow(contestId)
       : await this.contests.findCurrentContest();
-    if (!contest || !canViewProblems(this.contests.stageOf(contest))) return [];
+    if (!contest || (!preview && !canViewProblems(this.contests.stageOf(contest)))) return [];
 
     const problems = await this.prisma.arenaProblem.findMany({
       where: { batchId: contest.id, status: ArenaProblemStatus.PUBLISHED },
@@ -392,8 +393,14 @@ export class ArenaProblemsService {
     }));
   }
 
-  async getPublished(userId: string, id: string) {
-    const { problem, contest, stage } = await this.findVisibleOrThrow(id);
+  async getPublished(userId: string, id: string, preview = false) {
+    const { problem, contest, stage } = await this.findVisibleOrThrow(id, preview);
+    if (preview) {
+      return {
+        ...this.toStudentView(problem, null),
+        competition: { contestId: contest.id, stage, registered: false, canSubmit: true, preview: true },
+      };
+    }
     const [attempt, registered] = await Promise.all([
       this.prisma.arenaProblemAttempt.findUnique({
         where: { userId_problemId: { userId, problemId: id } },
@@ -417,8 +424,19 @@ export class ArenaProblemsService {
    * solved=false, so repeated or concurrent calls cannot apply it twice, and a
    * student who already solved the problem sees the hint without penalty.
    */
-  async useHint(userId: string, id: string) {
-    const { problem, contest, stage } = await this.findVisibleOrThrow(id);
+  async useHint(userId: string, id: string, preview = false) {
+    const { problem, contest, stage } = await this.findVisibleOrThrow(id, preview);
+
+    // Admin preview: the hint is shown and nothing is recorded.
+    if (preview) {
+      return {
+        hint: problem.hint,
+        penaltyApplied: false,
+        practice: true,
+        preview: true,
+        progress: this.toProgress(problem.xp, null),
+      };
+    }
 
     // Outside the live window no XP can be earned, so the hint is free practice
     // material and nothing is recorded.
@@ -453,8 +471,8 @@ export class ArenaProblemsService {
   }
 
   /** Runs the code against the problem's visible examples only. Never awards XP. */
-  async runExamples(id: string, dto: ArenaSolutionDto) {
-    const { problem } = await this.findVisibleOrThrow(id);
+  async runExamples(id: string, dto: ArenaSolutionDto, preview = false) {
+    const { problem } = await this.findVisibleOrThrow(id, preview);
     const { hiddenTests, ...run } = await this.executeSuite(problem, dto, []);
     return run;
   }
@@ -469,8 +487,9 @@ export class ArenaProblemsService {
    * Problems without hidden tests (older generated ones) fall back to the
    * previous behaviour: examples + AI review.
    */
-  async submit(userId: string, id: string, dto: ArenaSolutionDto) {
-    const { problem, contest, stage } = await this.findVisibleOrThrow(id);
+  async submit(userId: string, id: string, dto: ArenaSolutionDto, preview = false) {
+    const { problem, contest, stage } = await this.findVisibleOrThrow(id, preview);
+    if (preview) return this.previewSubmit(problem, dto);
     if (!canCompete(stage)) {
       throw new ForbiddenException(
         'Submissions are closed: this contest is not live right now. You can still run your code on the examples.',
@@ -590,6 +609,42 @@ export class ArenaProblemsService {
     };
   }
 
+  /**
+   * Admin preview of a submission: the same judging on the examples and hidden tests, but
+   * nothing is recorded (no attempt, XP, standing or medal). The AI review that problems
+   * without hidden tests get is skipped, so a preview never spends Gemini credits.
+   */
+  private async previewSubmit(problem: ArenaProblem, dto: ArenaSolutionDto) {
+    const hiddenTests = await this.prisma.arenaTestCase.findMany({
+      where: { problemId: problem.id },
+      orderBy: { order: 'asc' },
+      select: { input: true, expectedOutput: true },
+    });
+    const run = await this.executeSuite(problem, dto, hiddenTests);
+    const accepted = run.verdict === 'Accepted';
+    const feedback =
+      accepted && hiddenTests.length === 0
+        ? 'All examples passed. (Admin preview: the AI edge-case review is skipped, so no Gemini credits are used.)'
+        : run.feedback;
+    const solvedPreview = accepted
+      ? ({ hintUsed: false, hintUsedAt: null, solved: true, solvedAt: new Date(), earnedXp: 0, submissionCount: 1, lastVerdict: run.verdict } as ArenaProblemAttempt)
+      : null;
+
+    return {
+      verdict: run.verdict,
+      feedback,
+      failedScenario: run.failedScenario,
+      aiReviewed: false,
+      exampleResults: run.exampleResults,
+      hiddenTests: run.hiddenTests,
+      xpAwarded: 0,
+      alreadySolved: false,
+      preview: true,
+      hint: problem.hint,
+      progress: this.toProgress(problem.xp, solvedPreview),
+    };
+  }
+
   async getMyXp(userId: string) {
     const attempts = await this.prisma.arenaProblemAttempt.findMany({
       where: { userId },
@@ -633,7 +688,7 @@ export class ArenaProblemsService {
    * A published problem whose contest window has opened. Drafts look
    * nonexistent; problems of a contest that has not started are forbidden.
    */
-  private async findVisibleOrThrow(id: string) {
+  private async findVisibleOrThrow(id: string, preview = false) {
     const problem = await this.prisma.arenaProblem.findFirst({
       where: { id, status: ArenaProblemStatus.PUBLISHED },
       include: { contest: true },
@@ -643,7 +698,7 @@ export class ArenaProblemsService {
     }
     const { contest, ...rest } = problem;
     const stage = this.contests.stageOf(contest);
-    if (!canViewProblems(stage)) {
+    if (!preview && !canViewProblems(stage)) {
       throw new ForbiddenException("This contest hasn't started yet.");
     }
     return { problem: rest as ArenaProblem, contest, stage };

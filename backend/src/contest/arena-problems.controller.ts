@@ -18,6 +18,9 @@ import { ArenaProblemsService } from './arena-problems.service.js';
 import { ArenaContestsService } from './arena-contests.service.js';
 import { ArenaSolutionDto } from './dto/arena-solution.dto.js';
 
+/** Admins on these routes are previewing the contest: they can try it, nothing is recorded. */
+const isPreview = (req: any) => ['ADMIN', 'SUPERADMIN'].includes(String(req.user?.role || '').toUpperCase());
+
 @Controller('arena')
 @UseGuards(JwtAuthGuard, ArenaStudentGuard)
 export class ArenaProblemsController {
@@ -111,7 +114,7 @@ export class ArenaProblemsController {
   @Get('problems')
   @HttpCode(HttpStatus.OK)
   async list(@Request() req: any, @Query('contestId') contestId?: string) {
-    return this.arenaProblemsService.listPublished(req.user.id, contestId || undefined);
+    return this.arenaProblemsService.listPublished(req.user.id, contestId || undefined, isPreview(req));
   }
 
   /**
@@ -121,7 +124,7 @@ export class ArenaProblemsController {
   @Get('problems/:id')
   @HttpCode(HttpStatus.OK)
   async getOne(@Request() req: any, @Param('id', ParseUUIDPipe) id: string) {
-    return this.arenaProblemsService.getPublished(req.user.id, id);
+    return this.arenaProblemsService.getPublished(req.user.id, id, isPreview(req));
   }
 
   /**
@@ -132,7 +135,7 @@ export class ArenaProblemsController {
   @Post('problems/:id/hint')
   @HttpCode(HttpStatus.OK)
   async useHint(@Request() req: any, @Param('id', ParseUUIDPipe) id: string) {
-    return this.arenaProblemsService.useHint(req.user.id, id);
+    return this.arenaProblemsService.useHint(req.user.id, id, isPreview(req));
   }
 
   /**
@@ -141,8 +144,8 @@ export class ArenaProblemsController {
    */
   @Post('problems/:id/run')
   @HttpCode(HttpStatus.OK)
-  async run(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ArenaSolutionDto) {
-    return this.arenaProblemsService.runExamples(id, dto);
+  async run(@Request() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ArenaSolutionDto) {
+    return this.arenaProblemsService.runExamples(id, dto, isPreview(req));
   }
 
   /**
@@ -157,6 +160,6 @@ export class ArenaProblemsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ArenaSolutionDto,
   ) {
-    return this.arenaProblemsService.submit(req.user.id, id, dto);
+    return this.arenaProblemsService.submit(req.user.id, id, dto, isPreview(req));
   }
 }

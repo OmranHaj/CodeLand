@@ -210,6 +210,63 @@ describe('ArenaProblemsService', () => {
     });
   });
 
+  describe('admin preview (try the contest at any time, record nothing)', () => {
+    beforeEach(() => {
+      stage = 'upcoming';
+      registered = false;
+    });
+
+    it('shows the problems and a problem before the contest opens', async () => {
+      prisma.arenaProblem.findMany = vi.fn().mockResolvedValue([problem()]);
+      prisma.arenaProblemAttempt.findMany = vi.fn().mockResolvedValue([]);
+      const list = await service.listPublished('admin-1', undefined, true);
+      expect(list).toHaveLength(1);
+
+      const one = await service.getPublished('admin-1', 'p-1', true);
+      expect(one.competition).toMatchObject({ canSubmit: true, preview: true, registered: false });
+      expect(prisma.arenaProblemAttempt.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('still hides the problems from students before the contest opens', async () => {
+      prisma.arenaProblem.findMany = vi.fn().mockResolvedValue([problem()]);
+      expect(await service.listPublished('student-1')).toEqual([]);
+      await expect(service.getPublished('student-1', 'p-1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('reveals the hint without recording an attempt or a penalty', async () => {
+      const res = await service.useHint('admin-1', 'p-1', true);
+      expect(res).toMatchObject({ penaltyApplied: false, preview: true });
+      expect(res.hint).toBeTruthy();
+      expect(prisma.arenaProblemAttempt.create).not.toHaveBeenCalled();
+      expect(prisma.arenaProblemAttempt.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('judges a submission but records nothing: no attempt, XP, registration check or AI call', async () => {
+      const res = await service.submit('admin-1', 'p-1', { code: 'x', language: 'cpp' }, true);
+      expect(res).toMatchObject({ verdict: 'Accepted', xpAwarded: 0, preview: true });
+      expect(res.progress.solved).toBe(true);
+      expect(judge.evaluateAiSubmission).not.toHaveBeenCalled();
+      expect(prisma.arenaProblemAttempt.create).not.toHaveBeenCalled();
+      expect(prisma.arenaProblemAttempt.update).not.toHaveBeenCalled();
+      expect(prisma.arenaProblemAttempt.updateMany).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('reports a wrong answer in preview too', async () => {
+      judge.executeCode.mockResolvedValue({ status: 'SUCCESS', stdout: '5', stderr: '', compileError: null, executionTime: null });
+      const res = await service.submit('admin-1', 'p-1', { code: 'x' }, true);
+      expect(res.verdict).toBe('Wrong Answer');
+      expect(res.progress.solved).toBe(false);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('runs the examples before the contest opens', async () => {
+      const res = await service.runExamples('p-1', { code: 'x' }, true);
+      expect(res.verdict).toBe('Accepted');
+    });
+  });
+
   describe('submit', () => {
     it('awards full problem XP without a hint', async () => {
       const res = await service.submit('student-1', 'p-1', { code: 'x', language: 'cpp' });
