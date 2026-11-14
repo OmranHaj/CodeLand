@@ -16,6 +16,7 @@ describe('OrganizationService', () => {
         findFirst: vi.fn().mockResolvedValue(org),
         findUnique: vi.fn().mockResolvedValue({ organizationId: null }),
         update: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       organizationJoinRequest: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -126,6 +127,24 @@ describe('OrganizationService', () => {
 
       await expect(service.decide('org-1', 'req-1', true)).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('removeStudent', () => {
+    it('unlinks only a student who belongs to this organization', async () => {
+      const res = await service.removeStudent('org-1', 'stu-1');
+
+      expect(prisma.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'stu-1', organizationId: 'org-1' },
+        data: { organizationId: null },
+      });
+      expect(prisma.$executeRaw).toHaveBeenCalled();
+      expect(res).toEqual({ success: true, studentId: 'stu-1' });
+    });
+
+    it('refuses a student of another organization (or no organization)', async () => {
+      prisma.user.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.removeStudent('org-1', 'stu-2')).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 });

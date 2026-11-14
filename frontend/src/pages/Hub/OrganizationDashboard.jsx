@@ -16,6 +16,7 @@ import {
   Send,
   Target,
   Brain,
+  UserMinus,
 } from "lucide-react";
 import HubLayout from "../../components/Hub/HubLayout";
 import StudentMasteryOrb from "../../components/Organization/StudentMasteryOrb";
@@ -32,6 +33,7 @@ import {
   getOrganizationStudents,
   sendStudentCheer,
   updateStudentWeeklyGoal,
+  removeStudentFromOrganization,
 } from "../../services/organizationDashboardService";
 import styles from "./OrganizationDashboard.module.css";
 
@@ -107,6 +109,31 @@ export default function OrganizationDashboard() {
   const selectedStudent = useMemo(() => {
     return students.find((c) => c.id === selectedStudentId) || students[0];
   }, [students, selectedStudentId]);
+
+  // Removing a student asks for a second click first; both are tied to the student shown.
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState(null);
+  const confirmingRemove = Boolean(selectedStudent) && confirmRemoveId === selectedStudent.id;
+
+  const handleRemoveStudent = async () => {
+    if (!selectedStudent?.id || removing) return;
+    const studentId = selectedStudent.id;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await removeStudentFromOrganization(studentId);
+      setRealStudents((current) => current.filter((s) => s.id !== studentId));
+      setConfirmRemoveId(null);
+    } catch (err) {
+      setRemoveError({
+        id: studentId,
+        message: err?.message || "Could not remove the student. Please try again.",
+      });
+    } finally {
+      setRemoving(false);
+    }
+  };
 
   // 30-day timeline from the backend (one entry per day, quiet days included)
   const activityDays = selectedStudent?.dailyActivities || [];
@@ -404,6 +431,48 @@ export default function OrganizationDashboard() {
               <p style={{ fontSize: "11px", color: "#94a3b8", margin: 0 }}>
                 {selectedStudent.rankTitle} · Level {selectedStudent.level}
               </p>
+            </div>
+
+            <div className={styles.removeStudent}>
+              {confirmingRemove ? (
+                <>
+                  <span>
+                    Remove <strong>{selectedStudent.fullName}</strong> from your organization? Their progress stays
+                    with them, and they can join again with your code.
+                  </span>
+                  <div className={styles.removeStudentActions}>
+                    <button
+                      type="button"
+                      className={`${styles.actionBtn} ${styles.actionBtnDanger}`}
+                      onClick={handleRemoveStudent}
+                      disabled={removing}
+                    >
+                      {removing ? "Removing…" : "Remove"}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.actionBtn}
+                      onClick={() => setConfirmRemoveId(null)}
+                      disabled={removing}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={`${styles.actionBtn} ${styles.removeStudentButton}`}
+                  onClick={() => setConfirmRemoveId(selectedStudent.id)}
+                >
+                  <UserMinus size={14} /> Remove from organization
+                </button>
+              )}
+              {removeError?.id === selectedStudent.id && (
+                <p role="alert" className={styles.removeStudentError}>
+                  {removeError.message}
+                </p>
+              )}
             </div>
           </div>
 

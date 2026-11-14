@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   HttpCode,
@@ -37,7 +38,7 @@ export class OrganizationController {
 
   private assertOrganization(req: RequestWithUser) {
     if (req.user.role !== Role.ORGANIZATION) {
-      throw new ForbiddenException('Only organization accounts can manage join requests.');
+      throw new ForbiddenException('Only organization accounts can manage their students.');
     }
   }
 
@@ -92,5 +93,16 @@ export class OrganizationController {
   async reject(@Request() req: RequestWithUser, @Param('id', ParseUUIDPipe) id: string) {
     this.assertOrganization(req);
     return this.organizationService.decide(req.user.id, id, false);
+  }
+
+  /**
+   * Endpoint: DELETE /organization/students/:studentId
+   * Removes one of the signed-in organization's students from it.
+   */
+  @Delete('students/:studentId')
+  @HttpCode(HttpStatus.OK)
+  async removeStudent(@Request() req: RequestWithUser, @Param('studentId', ParseUUIDPipe) studentId: string) {
+    this.assertOrganization(req);
+    return this.organizationService.removeStudent(req.user.id, studentId);
   }
 }

@@ -148,4 +148,25 @@ export class OrganizationService {
       return { success: true, id: requestId, status };
     });
   }
+
+  /**
+   * The organization removes one of its students. The student's progress and history stay with
+   * the student; they leave the organization's dashboard and can join an organization again.
+   */
+  async removeStudent(organizationId: string, studentId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      // Same lock as joining, so a removal and an accept for this student cannot interleave.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org-join:${studentId}`}))`;
+
+      const removed = await tx.user.updateMany({
+        where: { id: studentId, organizationId },
+        data: { organizationId: null },
+      });
+      if (removed.count === 0) {
+        throw new NotFoundException('This student is not a member of your organization.');
+      }
+
+      return { success: true, studentId };
+    });
+  }
 }

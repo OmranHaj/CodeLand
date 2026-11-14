@@ -38,3 +38,13 @@ export async function updateStudentWeeklyGoal(studentId, weeklyGoalHours) {
     body: JSON.stringify({ weeklyGoalHours }),
   });
 }
+
+/**
+ * Removes one of the organization's students from it (their progress stays with them).
+ * Endpoint: DELETE /organization/students/:studentId
+ */
+export async function removeStudentFromOrganization(studentId) {
+  return await apiRequest(`/organization/students/${studentId}`, {
+    method: "DELETE",
+  });
+}
