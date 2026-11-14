@@ -9,11 +9,18 @@ import { ArenaProblemsController } from './arena-problems.controller.js';
 import { ArenaProblemsService } from './arena-problems.service.js';
 import { ArenaContestsService } from './arena-contests.service.js';
 import { ArenaProblemGeneratorService } from './arena-problem-generator.service.js';
+import { ArenaMedalScheduler } from './arena-medal-scheduler.service.js';
 import { ArenaStudentGuard } from './guards/arena-student.guard.js';
 
 @Module({
   imports: [PrismaModule, AuthModule, AdminModule, JudgeModule, LearningModule],
   controllers: [AdminArenaProblemsController, ArenaProblemsController],
-  providers: [ArenaProblemsService, ArenaContestsService, ArenaProblemGeneratorService, ArenaStudentGuard],
+  providers: [
+    ArenaProblemsService,
+    ArenaContestsService,
+    ArenaProblemGeneratorService,
+    ArenaMedalScheduler,
+    ArenaStudentGuard,
+  ],
 })
 export class ContestModule {}
