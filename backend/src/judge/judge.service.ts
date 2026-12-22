@@ -1,17 +1,19 @@
 import {
   Injectable,
+  BadRequestException,
   InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LearningService } from '../learning/learning.service.js';
-import { withStudentXpLock } from '../learning/xp-lock.util.js';
 import { RunCustomDto } from './dto/run-custom.dto.js';
 import { RunTestsDto } from './dto/run-tests.dto.js';
 import { SubmitCodeDto } from './dto/submit-code.dto.js';
 import { CreateTestCaseDto } from './dto/create-testcase.dto.js';
 import { AiJudgeDto } from './dto/ai-judge.dto.js';
+import { CURRICULUM_ASSESSMENTS } from '../learning/curriculum-assessments.js';
+import { algorithmTestSuite } from './algorithm-tests.js';
 import { SubmissionStatus } from '@prisma/client';
 import { spawn } from 'child_process';
 import path from 'path';
@@ -449,11 +451,8 @@ export class JudgeService {
     }
 
     const language = dto.language || challenge.language || 'cpp';
-    // Run sample test cases (isHidden: false). If none exist, use all available test cases.
-    let testCases = challenge.testCases.filter((tc) => !tc.isHidden);
-    if (testCases.length === 0) {
-      testCases = challenge.testCases;
-    }
+    // Never reveal hidden inputs/outputs through a sample run.
+    const testCases = challenge.testCases.filter((tc) => !tc.isHidden);
 
     if (testCases.length === 0) {
       // Fallback: run code with empty stdin
@@ -467,9 +466,9 @@ export class JudgeService {
       return {
         mode: 'TESTS',
         challengeId,
-        status: singleRun.status === 'SUCCESS' ? 'ACCEPTED' : singleRun.status,
-        passedTests: singleRun.status === 'SUCCESS' ? 1 : 0,
-        totalTests: 1,
+        status: singleRun.status,
+        passedTests: 0,
+        totalTests: 0,
         testResults: [
           {
             testCaseId: 'default',
@@ -477,7 +476,7 @@ export class JudgeService {
             input: '',
             expectedOutput: '',
             actualOutput: singleRun.stdout,
-            passed: singleRun.status === 'SUCCESS',
+            passed: false,
             executionTime: singleRun.executionTime,
           },
         ],
@@ -590,18 +589,20 @@ export class JudgeService {
     const challenge = await this.prisma.challenge.findUnique({
       where: { id: challengeId },
       include: {
+        level: true,
         testCases: {
           orderBy: { order: 'asc' },
         },
       },
     });
 
-    if (!challenge) {
+    if (!challenge || challenge.status !== "published" || challenge.level.status !== "published") {
       throw new NotFoundException(`Challenge with ID "${challengeId}" not found`);
     }
 
     const language = dto.language || challenge.language || 'cpp';
     const testCases = challenge.testCases;
+    if (!testCases.length) throw new BadRequestException('No test cases are configured for this challenge.');
 
     let passedTests = 0;
     const totalTests = Math.max(testCases.length, 1);
@@ -609,165 +610,62 @@ export class JudgeService {
     let errorMessage: string | null = null;
     let maxExecutionTime: number | null = null;
 
-    if (testCases.length === 0) {
-      // If challenge has no test cases configured yet, run custom check
+    // Execute all test cases (both public and hidden)
+    for (const tc of testCases) {
       const res = await this.executeCode(
         dto.code,
         language,
-        '',
+        tc.input || '',
         challenge.timeLimit,
         challenge.memoryLimit,
       );
 
+      if (res.executionTime) {
+        const t = parseFloat(res.executionTime);
+        if (!isNaN(t)) {
+          maxExecutionTime = Math.max(maxExecutionTime || 0, t);
+        }
+      }
+
       if (res.status === 'COMPILATION_ERROR') {
         status = SubmissionStatus.COMPILATION_ERROR;
         errorMessage = res.compileError;
-      } else if (res.status === 'RUNTIME_ERROR') {
-        status = SubmissionStatus.RUNTIME_ERROR;
-        errorMessage = res.stderr;
-      } else if (res.status === 'TIME_LIMIT_EXCEEDED') {
-        status = SubmissionStatus.TIME_LIMIT_EXCEEDED;
-        errorMessage = 'Time Limit Exceeded';
+        break;
+      }
+
+      if (res.status === 'TIME_LIMIT_EXCEEDED') {
+        if (status === SubmissionStatus.ACCEPTED) {
+          status = SubmissionStatus.TIME_LIMIT_EXCEEDED;
+          errorMessage = 'Time Limit Exceeded';
+        }
+        continue;
+      }
+
+      if (res.status === 'RUNTIME_ERROR') {
+        if (status === SubmissionStatus.ACCEPTED) {
+          status = SubmissionStatus.RUNTIME_ERROR;
+          errorMessage = tc.isHidden ? 'Runtime Error on hidden test' : res.stderr || 'Runtime Error';
+        }
+        continue;
+      }
+
+      const actualClean = this.normalizeOutput(res.stdout);
+      const expectedClean = this.normalizeOutput(tc.expectedOutput);
+
+      if (actualClean === expectedClean) {
+        passedTests++;
       } else {
-        status = SubmissionStatus.ACCEPTED;
-        passedTests = 1;
-      }
-      if (res.executionTime) {
-        maxExecutionTime = parseFloat(res.executionTime);
-      }
-    } else {
-      // Execute all test cases (both public and hidden)
-      for (const tc of testCases) {
-        const res = await this.executeCode(
-          dto.code,
-          language,
-          tc.input || '',
-          challenge.timeLimit,
-          challenge.memoryLimit,
-        );
-
-        if (res.executionTime) {
-          const t = parseFloat(res.executionTime);
-          if (!isNaN(t)) {
-            maxExecutionTime = Math.max(maxExecutionTime || 0, t);
-          }
-        }
-
-        if (res.status === 'COMPILATION_ERROR') {
-          status = SubmissionStatus.COMPILATION_ERROR;
-          errorMessage = res.compileError;
-          break;
-        }
-
-        if (res.status === 'TIME_LIMIT_EXCEEDED') {
-          if (status === SubmissionStatus.ACCEPTED) {
-            status = SubmissionStatus.TIME_LIMIT_EXCEEDED;
-            errorMessage = 'Time Limit Exceeded';
-          }
-          continue;
-        }
-
-        if (res.status === 'RUNTIME_ERROR') {
-          if (status === SubmissionStatus.ACCEPTED) {
-            status = SubmissionStatus.RUNTIME_ERROR;
-            errorMessage = res.stderr || 'Runtime Error';
-          }
-          continue;
-        }
-
-        const actualClean = this.normalizeOutput(res.stdout);
-        const expectedClean = this.normalizeOutput(tc.expectedOutput);
-
-        if (actualClean === expectedClean) {
-          passedTests++;
-        } else {
-          if (status === SubmissionStatus.ACCEPTED) {
-            status = SubmissionStatus.WRONG_ANSWER;
-            errorMessage = `Failed on test case ${tc.order + 1}`;
-          }
+        if (status === SubmissionStatus.ACCEPTED) {
+          status = SubmissionStatus.WRONG_ANSWER;
+          errorMessage = `Failed on test case ${tc.order + 1}`;
         }
       }
     }
 
-    let xpAwarded = 0;
-    const submission = await withStudentXpLock(this.prisma, userId, async (tx) => {
-      const priorAccepted =
-        status === SubmissionStatus.ACCEPTED
-          ? await tx.codeSubmission.findFirst({
-              where: { userId, challengeId, status: SubmissionStatus.ACCEPTED },
-              select: { id: true },
-            })
-          : null;
-
-      const created = await tx.codeSubmission.create({
-        data: {
-          userId,
-          challengeId,
-          code: dto.code,
-          language,
-          status,
-          passedTests,
-          totalTests,
-          executionTime: maxExecutionTime,
-          errorMessage,
-        },
-      });
-
-      // XP is awarded only for the first accepted submission of a challenge, and only when real
-      // test cases checked it: without them any program that compiles counts as "accepted".
-      if (status !== SubmissionStatus.ACCEPTED || priorAccepted || testCases.length === 0) {
-        return created;
-      }
-
-      xpAwarded = challenge.xp || 100;
-      await tx.user.update({
-        where: { id: userId },
-        data: { totalXp: { increment: xpAwarded } },
-      });
-
-      // Also record in LearningProgress if challenge belongs to a Level
-      if (challenge.levelId) {
-        const progress = await tx.learningProgress.findUnique({
-          where: { userId_levelId: { userId, levelId: challenge.levelId } },
-        });
-        const completedChallenges: string[] = Array.isArray(progress?.completedChallengeIds)
-          ? (progress.completedChallengeIds as string[])
-          : [];
-
-        if (!completedChallenges.includes(challenge.id)) {
-          const nextChallenges = [...completedChallenges, challenge.id];
-          await tx.learningProgress.upsert({
-            where: { userId_levelId: { userId, levelId: challenge.levelId } },
-            create: {
-              userId,
-              levelId: challenge.levelId,
-              trackId: 'cpp',
-              completedChallengeIds: nextChallenges,
-              xp: xpAwarded,
-              status: 'IN_PROGRESS',
-              updatedAt: new Date(),
-            },
-            update: {
-              completedChallengeIds: nextChallenges,
-              xp: { increment: xpAwarded },
-              lastAccessedAt: new Date(),
-              updatedAt: new Date(),
-            },
-          });
-        }
-      }
-
-      return created;
-    });
-
-    if (xpAwarded > 0) {
-      // totalXp was already credited above; this logs daily activity, streak and achievements.
-      await this.learning.recordActivityAndStreak(userId, {
-        isChallenge: true,
-        xpEarned: xpAwarded,
-        creditTotalXp: false,
-      });
-    }
+    const submission = await this.prisma.codeSubmission.create({data: {userId, challengeId, code: dto.code, language, status, passedTests, totalTests, executionTime: maxExecutionTime, errorMessage}});
+    // Record a single canonical completion (slug, not the database UUID) through the same XP lock.
+    const completion = status === SubmissionStatus.ACCEPTED ? await this.learning.completeLesson(userId, challenge.level.slug, challenge.slug || challenge.id, 'challenge') : null;
+    const xpAwarded = completion?.xpEarned ?? 0;
 
     return {
       submissionId: submission.id,
@@ -853,6 +751,80 @@ export class JudgeService {
   /**
    * Run AI Judge evaluation using ai/check_submit.py
    */
+  /** Grade original curriculum against server-owned assignments; preserve the lesson-builder flow. */
+  async evaluateCurriculumSubmission(userId: string, dto: AiJudgeDto) {
+    const levelSlug = dto.levelId?.trim().toLowerCase();
+    const unitSlug = dto.lessonId?.trim().toLowerCase();
+    const assessment = levelSlug && unitSlug ? CURRICULUM_ASSESSMENTS[`${levelSlug}/${unitSlug}`] : undefined;
+    if (!assessment || !levelSlug || !unitSlug) return this.evaluateAiSubmission(dto);
+    const level = await this.prisma.level.findUnique({
+      where: { slug: levelSlug },
+      include: { lessons: { where: { status: 'published' } }, challenges: { where: { status: 'published' }, include: { testCases: true } } },
+    });
+    if (!level || level.status !== 'published') throw new NotFoundException('Curriculum level is not published.');
+    const lesson = level.lessons.find(item => item.slug === unitSlug);
+    const challenge = level.challenges.find(item => item.slug === unitSlug || item.id === unitSlug || (levelSlug.startsWith('algo-') && item.slug === `${unitSlug}-quiz`));
+    if (Array.isArray(lesson?.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder')) {
+      return this.evaluateAiSubmission(dto);
+    }
+    if (!(assessment.kind === 'lesson' ? lesson : challenge)) throw new NotFoundException('Curriculum unit is not published.');
+    const suite = levelSlug.startsWith('algo-') ? algorithmTestSuite(unitSlug, dto.studentCode) : null;
+    const tests = !suite && assessment.kind === 'challenge' ? challenge?.testCases || [] : [];
+    let method = 'ai-review';
+    let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
+    if (suite || tests.length) {
+      method = 'execution-tests';
+      const inputs = suite ? suite.inputs : tests.map(test => test.input);
+      try {
+        const runs = await this.executeBatch(suite?.code || dto.studentCode, assessment.language, inputs, challenge?.timeLimit, challenge?.memoryLimit);
+        type Verdict = Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>['verdict'];
+        let verdict: Verdict = 'Accepted';
+        let passed = 0;
+        for (let i = 0; i < inputs.length; i++) {
+          const run = runs[i];
+          if (!run) throw new Error('Judge returned an incomplete result.');
+          const expected = suite ? suite.expected : tests[i].expectedOutput;
+          const current: Verdict = run.status === 'COMPILATION_ERROR' ? 'Compilation Error' : run.status === 'TIME_LIMIT_EXCEEDED' ? 'Time Limit Exceeded' : run.status === 'RUNTIME_ERROR' ? 'Run Time Error' : this.normalizeOutput(run.stdout) === this.normalizeOutput(expected) ? 'Accepted' : 'Wrong Answer';
+          if (current === 'Accepted') passed++;
+          else if (verdict === 'Accepted') verdict = current;
+        }
+        result = { verdict, failed_scenario: verdict === 'Accepted' ? 'None' : `Passed ${passed}/${inputs.length} server tests`, feedback_ar: verdict === 'Accepted' ? `نجح الحل في جميع الاختبارات (${passed}/${inputs.length}).` : `لم يجتز الحل جميع الاختبارات (${passed}/${inputs.length}). راجع منطق الحل والحالات الحدية.` };
+      } catch (error) {
+        this.logger.warn('Curriculum execution service unavailable: ' + String(error));
+        return { verdict: 'Run Time Error', failed_scenario: 'Execution service unavailable', feedback_ar: 'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.', judge_error: true };
+      }
+      // AI may explain a failure, but it never replaces the actual execution verdict.
+      if (result.verdict !== 'Accepted') {
+        try {
+          const feedback = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt + `\nReal judge verdict: ${result.verdict}. Explain possible causes in Arabic; do not override the verdict.` });
+          if (!feedback.judge_error && feedback.feedback_ar && feedback.verdict === result.verdict) result.feedback_ar = feedback.feedback_ar;
+        } catch { /* the real verdict is sufficient even if AI is offline */ }
+      }
+    } else {
+      // For program-based C++ exercises without configured hidden cases, real execution
+      // catches compiler/runtime failures before the existing AI rubric review.
+      if (assessment.language === 'cpp') {
+        method = 'execution-and-ai-review';
+        try {
+          const run = await this.executeCode(dto.studentCode, 'cpp', dto.customInput || '');
+          if (run.status !== 'SUCCESS') {
+            const verdict = run.status === 'COMPILATION_ERROR' ? 'Compilation Error' : run.status === 'TIME_LIMIT_EXCEEDED' ? 'Time Limit Exceeded' : 'Run Time Error';
+            result = {verdict, failed_scenario: run.compileError || run.stderr || verdict, feedback_ar: `لم ينجح التنفيذ الفعلي للكود: ${verdict}.`};
+          } else {
+            result = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt + `\nObserved run output: ${run.stdout.slice(0,2000)}` });
+          }
+        } catch { return {verdict:'Run Time Error', failed_scenario:'Execution service unavailable', feedback_ar:'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.', judge_error:true}; }
+      } else result = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt });
+    }
+    if (!result.judge_error) {
+      await this.prisma.curriculumAttempt.create({ data: { userId, levelSlug, unitSlug, unitType: assessment.kind, sourceCode: dto.studentCode, verdict: result.verdict, method, feedback: result.feedback_ar } });
+      if (levelSlug === 'project-showcase') {
+        await this.prisma.projectSubmission.create({data: {userId, levelId: levelSlug, sourceCode: dto.studentCode, reviewChecks: {unitSlug, verdict: result.verdict, method, feedback: result.feedback_ar}, score: result.verdict === 'Accepted' ? 100 : 0, passed: result.verdict === 'Accepted'}});
+      }
+    }
+    return { ...result, method };
+  }
+
   async evaluateAiSubmission(dto: AiJudgeDto): Promise<{
     verdict: 'Accepted' | 'Wrong Answer' | 'Time Limit Exceeded' | 'Memory Limit Exceeded' | 'Run Time Error' | 'Compilation Error';
     failed_scenario: string;
@@ -890,9 +862,6 @@ export class JudgeService {
       pythonProcess.stdin.on('error', () => {
         // Suppress EPIPE if Python terminates early
       });
-
-      pythonProcess.stdin.write(JSON.stringify(dto), 'utf-8');
-      pythonProcess.stdin.end();
 
       const timer = setTimeout(() => {
         try {
@@ -957,8 +926,7 @@ export class JudgeService {
         student_code: dto.studentCode,
       });
 
-      pythonProcess.stdin.write(payload, 'utf-8');
-      pythonProcess.stdin.end();
+      pythonProcess.stdin.end(payload, 'utf-8');
     });
   }
 }

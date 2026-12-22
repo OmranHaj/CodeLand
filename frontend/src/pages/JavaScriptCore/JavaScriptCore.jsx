@@ -1,3 +1,5 @@
+import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
+import { adaptAuthoredCourseLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
@@ -433,22 +435,16 @@ function JavaScriptCore() {
 
         if (progressRes?.progress && Array.isArray(progressRes.progress)) {
           const dbLevelProg = progressRes.progress.find((p) => p.levelId === LEVEL_ID);
-          if (dbLevelProg) {
+          {
             setLearningProgress((current) => ({
               ...current,
               completedLessonIds: Array.from(
-                new Set([
-                  ...current.completedLessonIds,
-                  ...(Array.isArray(dbLevelProg.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
               ),
               completedChallengeIds: Array.from(
-                new Set([
-                  ...current.completedChallengeIds,
-                  ...(Array.isArray(dbLevelProg.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
               ),
-              xp: Math.max(current.xp, Number(dbLevelProg.xp) || 0),
+              xp: Number(dbLevelProg?.xp) || 0,
             }));
           }
         }
@@ -496,7 +492,7 @@ function JavaScriptCore() {
 
       id: lesson.id,
 
-      data: lesson,
+      data: adaptAuthoredCourseLesson(lesson, LEVEL_ID),
     }));
 
     const challenges = (content.challenges || []).map((challenge) => ({
@@ -748,7 +744,7 @@ function JavaScriptCore() {
   /* COMPLETE UNIT */
   /* ==================================================== */
 
-  const completeUnit = (unit) => {
+  const completeUnit = (unit, alreadySynced = false) => {
     if (!unit) {
       return 0;
     }
@@ -791,7 +787,7 @@ function JavaScriptCore() {
       updateWebWorldLevelProgress(userId, LEVEL_ID, nextPercent);
     }
 
-    recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
+    if (!alreadySynced) recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
 
     if (reward > 0) {
       setXpToast((current) => ({
@@ -899,13 +895,15 @@ function JavaScriptCore() {
       return;
     }
 
+    if (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data)) return;
+
     setSubmitting(true);
 
     setAiVerdict(null);
 
     try {
       const response = await submitWithAiJudge({
-        problemText: buildSubmitProblemText(activeUnit, "JavaScript Core", {
+        problemText: isAuthoredLesson(activeUnit.data) ? buildAuthoredProblemText(activeUnit.data, "JavaScript Core") : buildSubmitProblemText(activeUnit, "JavaScript Core", {
           language: "JavaScript",
           pageHtml: starterHtml,
         }),
@@ -924,7 +922,15 @@ function JavaScriptCore() {
           key: (current?.key || 0) + 1,
         }));
 
-        completeUnit(activeUnit);
+        if (isAuthoredLesson(activeUnit.data)) {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, "lesson");
+          if (!saved?.success) throw new Error("Unable to save lesson progress.");
+          completeUnit(activeUnit, true);
+        } else {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, activeUnit.kind);
+          if (!saved?.success) throw new Error("Unable to save verified progress. Please retry.");
+          completeUnit(activeUnit, true);
+        }
       } else {
         triggerRobotReaction("sad");
 
@@ -1048,6 +1054,8 @@ function JavaScriptCore() {
   /* ==================================================== */
   /* RENDER */
   /* ==================================================== */
+
+
 
   return (
     <main className={styles.page}>
@@ -1300,13 +1308,16 @@ function JavaScriptCore() {
                   <span>{activeUnit.data.xp} XP</span>
                 </div>
 
-                {activeUnit.kind === "lesson" && (
+                {activeUnit.kind === "lesson" && isAuthoredLesson(activeUnit.data) ? (
+                  <NativeAuthoredContent key={activeUnit.id} lesson={activeUnit.data} styles={styles} levelId={LEVEL_ID}
+                    completed={isCompleted(activeUnit)} onCompleted={() => completeUnit(activeUnit, true)} />
+                ) : activeUnit.kind === "lesson" && (
                   <LessonExplanationPanel lessonId={activeUnit.data.id} />
                 )}
 
                 {/* LESSON BLOCKS */}
 
-                {activeUnit.kind === "lesson" &&
+                {activeUnit.kind === "lesson" && !isAuthoredLesson(activeUnit.data) &&
                   (activeUnit.data.blocks || []).map((block) => {
                     if (block.type === "animation") {
                       return (
@@ -1635,7 +1646,7 @@ function JavaScriptCore() {
                 <button
                   type="button"
                   className={styles.submitButton}
-                  disabled={running || submitting}
+                  disabled={running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
                   onClick={handleSubmitCode}
                 >
                   {submitting ? <Loader2 size={15} className={styles.spin} /> : <CheckCircle2 size={15} />}

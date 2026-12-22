@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LearningService } from './learning.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -12,6 +12,7 @@ describe('LearningService XP is decided by the server', () => {
 
   const level = {
     slug: 'html-foundations',
+    status: 'published',
     track: { slug: 'web-creator' },
     lessons: [
       { slug: 'html-intro', xp: 60 },
@@ -19,7 +20,7 @@ describe('LearningService XP is decided by the server', () => {
     ],
     challenges: [
       { slug: 'html-quiz', xp: 40 },
-      { slug: 'shared-unit', xp: 90 },
+      { id: 'ch-shared', slug: 'shared-unit', xp: 90 },
     ],
   };
 
@@ -36,6 +37,10 @@ describe('LearningService XP is decided by the server', () => {
         create: vi.fn().mockImplementation(async ({ data }: any) => data),
       },
       projectSubmission: { findFirst: vi.fn(), create: vi.fn() },
+      user: { update: vi.fn(), findUnique: vi.fn().mockResolvedValue({streakDays:1}) },
+      curriculumAttempt: {findFirst: vi.fn().mockResolvedValue({id:"accepted"})},
+      testCase: {count:vi.fn().mockResolvedValue(1)},
+      codeSubmission: {findFirst: vi.fn().mockResolvedValue({id:"real-test"})},
     };
     mockPrisma.$transaction = vi.fn(async (work: (tx: any) => Promise<unknown>) => work(mockPrisma));
 
@@ -53,6 +58,14 @@ describe('LearningService XP is decided by the server', () => {
       expect(recordActivity).toHaveBeenCalledWith('u1', expect.objectContaining({ xpEarned: 60, isLesson: true }));
       // The read-check-write runs under the per-student lock.
       expect(mockPrisma.$executeRaw).toHaveBeenCalled();
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({where:{id:"u1"},data:{totalXp:{increment:60}}});
+    });
+
+    it('does not award graded lesson XP before a server-accepted attempt', async () => {
+      mockPrisma.curriculumAttempt.findFirst.mockResolvedValue(null);
+      await expect(service.completeLesson('u1','html-foundations','html-intro')).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+      expect(mockPrisma.learningProgress.upsert).not.toHaveBeenCalled();
     });
 
     it('rejects a unit that does not exist in the level', async () => {
@@ -79,13 +92,22 @@ describe('LearningService XP is decided by the server', () => {
       const res = await service.completeLesson('u1', 'html-foundations', 'html-intro');
       expect(res.isNewCompletion).toBe(false);
       expect(res.xpEarned).toBe(0);
+      expect(recordActivity).not.toHaveBeenCalled();
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects completing a locked original lesson', async () => {
+      await expect(service.completeLesson('u1','html-foundations','shared-unit','lesson')).rejects.toThrow('earlier units');
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
 
     it('uses unitType only to choose between real units with the same slug', async () => {
+      mockPrisma.learningProgress.findUnique.mockResolvedValue({completedLessonIds:['html-intro','shared-unit'],completedChallengeIds:['html-quiz']});
       const asChallenge = await service.completeLesson('u1', 'html-foundations', 'shared-unit', 'challenge');
       expect(asChallenge.isChallenge).toBe(true);
       expect(asChallenge.xpEarned).toBe(90);
 
+      mockPrisma.learningProgress.findUnique.mockResolvedValue({completedLessonIds:['html-intro'],completedChallengeIds:[]});
       const asLesson = await service.completeLesson('u1', 'html-foundations', 'shared-unit', 'lesson');
       expect(asLesson.isChallenge).toBe(false);
       expect(asLesson.xpEarned).toBe(70);

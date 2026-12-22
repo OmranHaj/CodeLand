@@ -68,6 +68,7 @@ export class LearningController {
       dto.levelId,
       dto.lessonId,
       dto.unitType,
+      dto.quizAnswer,
     );
   }
 

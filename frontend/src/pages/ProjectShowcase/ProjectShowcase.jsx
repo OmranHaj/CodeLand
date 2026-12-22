@@ -1,3 +1,6 @@
+import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
+import { submitWithAiJudge } from "../../services/judgeService";
+import { buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -764,6 +767,7 @@ function ProjectShowcase() {
   const [error, setError] = useState("");
 
   const [activeUnitId, setActiveUnitId] = useState(null);
+  const [authoredSubmitting, setAuthoredSubmitting] = useState(false);
 
   const [progress, setProgress] = useState(loadStoredProgress);
 
@@ -907,13 +911,13 @@ function ProjectShowcase() {
 
         if (progressRes?.progress && Array.isArray(progressRes.progress)) {
           const dbLevelProg = progressRes.progress.find((p) => p.levelId === LEVEL_ID);
-          if (dbLevelProg) {
+          {
             const completedIds = [
-              ...(Array.isArray(dbLevelProg.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
-              ...(Array.isArray(dbLevelProg.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
+              ...(Array.isArray(dbLevelProg?.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
+              ...(Array.isArray(dbLevelProg?.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
             ];
             setProgress((current) => {
-              const updatedCompleted = { ...current.completed };
+              const updatedCompleted = {};
               completedIds.forEach((id) => {
                 updatedCompleted[id] = true;
               });
@@ -973,6 +977,12 @@ function ProjectShowcase() {
 
     const projects = (content.lessons || []).map((project) => ({
       ...project,
+      ...(getAuthoredCodingTask(project) ? {
+        starterCode: getAuthoredCodingTask(project).starterCode,
+        starterCss: getAuthoredCodingTask(project).starterCss || "",
+        brief: getAuthoredCodingTask(project).content,
+        outcomes: [getAuthoredCodingTask(project).content],
+      } : {}),
       isFinal: false,
     }));
 
@@ -1022,7 +1032,7 @@ function ProjectShowcase() {
     : "";
 
   const activeStyleDraft = activeUnit
-    ? (progress.styleDrafts[activeUnit.id] ?? "")
+    ? (progress.styleDrafts[activeUnit.id] ?? activeUnit.starterCss ?? "")
     : "";
 
   const activeComplete = activeUnit
@@ -1217,7 +1227,7 @@ function ProjectShowcase() {
       styleDrafts: {
         ...current.styleDrafts,
 
-        [activeUnit.id]: "",
+        [activeUnit.id]: activeUnit.starterCss || "",
       },
     }));
   }
@@ -1313,9 +1323,45 @@ function ProjectShowcase() {
     }
   }
 
-  function completeProject() {
-    if (!activeUnit || activeComplete || !runPassed) {
+  async function completeProject() {
+    if (!activeUnit || activeComplete || !runPassed || authoredSubmitting) {
       return;
+    }
+
+    if (isAuthoredLesson(activeUnit)) {
+      if (!getAuthoredCodingTask(activeUnit) || authoredSubmitting) return;
+      setAuthoredSubmitting(true);
+      try {
+        const response = await submitWithAiJudge({
+          problemText: buildAuthoredProblemText(activeUnit, "Project Showcase"),
+          studentCode: activeDraft + "\n/* Stylesheet */\n" + activeStyleDraft,
+          lessonId: activeUnit.id,
+          levelId: LEVEL_ID,
+        });
+        if (response.verdict !== "Accepted") {
+          setPreviewStatus({ state: "error", message: response.feedback_ar || response.verdict });
+          triggerRobotReaction("sad");
+          return;
+        }
+        const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.xp, "lesson");
+        if (!saved?.success) throw new Error("Unable to save lesson progress.");
+        setPreviewStatus({ state: "success", message: response.feedback_ar || "Accepted" });
+      } catch (error) {
+        setPreviewStatus({ state: "error", message: error.message || "Unable to submit project." });
+        return;
+      } finally { setAuthoredSubmitting(false); }
+    } else {
+      setAuthoredSubmitting(true);
+      try {
+        const response = await submitWithAiJudge({ problemText: activeUnit.title, studentCode: activeDraft + "\n/* Stylesheet */\n" + activeStyleDraft, lessonId: activeUnit.id, levelId: LEVEL_ID });
+        if (response.verdict !== "Accepted") throw new Error(response.feedback_ar || response.verdict);
+        const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.xp, "lesson");
+        if (!saved?.success) throw new Error("Unable to save verified project progress.");
+      } catch (error) {
+        setPreviewStatus({state: "error", message: error.message || "Unable to submit project."});
+        triggerRobotReaction("sad");
+        return;
+      } finally { setAuthoredSubmitting(false); }
     }
 
     const reward = Number(activeUnit.xp) || 0;
@@ -1337,7 +1383,6 @@ function ProjectShowcase() {
       key: Date.now(),
     });
 
-    recordLessonCompletion(LEVEL_ID, activeUnit.id, reward, "lesson");
 
     window.setTimeout(() => {
       setXpToast(null);
@@ -1383,6 +1428,8 @@ function ProjectShowcase() {
       </main>
     );
   }
+
+
 
   if (showCompletion) {
     const celebrationParticles = Array.from({ length: 30 }, (_, index) => ({
@@ -1811,7 +1858,12 @@ function ProjectShowcase() {
             />
           </section>
 
-          <LessonExplanationPanel lessonId={activeUnit.id} />
+          {isAuthoredLesson(activeUnit) ? <NativeAuthoredContent key={activeUnit.id}
+            lesson={activeUnit} styles={styles} levelId={LEVEL_ID} completed={activeComplete}
+            onCompleted={() => {
+              setCompletionDismissed(false);
+              setProgress((current) => ({ ...current, completed: { ...current.completed, [activeUnit.id]: true } }));
+            }} /> : <LessonExplanationPanel lessonId={activeUnit.id} />}
 
           {/* ============================================== */}
           {/* BRIEF */}
@@ -2223,7 +2275,7 @@ function ProjectShowcase() {
                   activeComplete ? styles.completeButtonDone : ""
                 }`}
                 onClick={completeProject}
-                disabled={!canCompleteProject || activeComplete}
+                disabled={!canCompleteProject || activeComplete || authoredSubmitting || (isAuthoredLesson(activeUnit) && !getAuthoredCodingTask(activeUnit))}
                 aria-disabled={!canCompleteProject || activeComplete}
                 title={
                   activeComplete
@@ -2246,7 +2298,7 @@ function ProjectShowcase() {
                 ) : (
                   <>
                     <CheckCircle2 size={16} />
-                    Complete Project
+                    {isAuthoredLesson(activeUnit) ? (authoredSubmitting ? "Submitting…" : "Submit Project") : "Complete Project"}
                   </>
                 )}
               </button>

@@ -5,7 +5,7 @@ import type { CatalogLevel } from '../organization-dashboard/student-insights.ut
  * Published levels with their units, used to turn completed ids into per-track progress.
  * Shared by the student's own progress and the organization dashboard so both show the same %.
  */
-export async function loadLevelCatalog(prisma: PrismaService): Promise<CatalogLevel[]> {
+export async function loadLevelCatalog(prisma: PrismaService): Promise<(CatalogLevel & {lessonIds: Set<string>; challengeAliases: Map<string, string>})[]> {
   const levels =
     (await prisma.level.findMany({
       where: { status: 'published' },
@@ -29,6 +29,8 @@ export async function loadLevelCatalog(prisma: PrismaService): Promise<CatalogLe
       ...level.lessons.map((l) => l.slug),
       ...level.challenges.flatMap((c) => [c.id, ...(c.slug ? [c.slug] : [])]),
     ]),
+    lessonIds: new Set(level.lessons.map(l => l.slug)),
+    challengeAliases: new Map(level.challenges.flatMap(c => [[c.id, c.slug || c.id], ...(c.slug ? [[c.slug, c.slug]] : [])] as [string, string][])),
     totalUnits: level.lessons.length + level.challenges.length,
   }));
 }

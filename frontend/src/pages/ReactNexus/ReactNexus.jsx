@@ -1,3 +1,5 @@
+import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
+import { adaptAuthoredCourseLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
@@ -321,22 +323,16 @@ function ReactNexus() {
 
         if (progressRes?.progress && Array.isArray(progressRes.progress)) {
           const dbLevelProg = progressRes.progress.find((p) => p.levelId === LEVEL_ID);
-          if (dbLevelProg) {
+          {
             setLearningProgress((current) => ({
               ...current,
               completedLessonIds: Array.from(
-                new Set([
-                  ...current.completedLessonIds,
-                  ...(Array.isArray(dbLevelProg.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
               ),
               completedChallengeIds: Array.from(
-                new Set([
-                  ...current.completedChallengeIds,
-                  ...(Array.isArray(dbLevelProg.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
               ),
-              xp: Math.max(current.xp, Number(dbLevelProg.xp) || 0),
+              xp: Number(dbLevelProg?.xp) || 0,
             }));
           }
         }
@@ -384,7 +380,7 @@ function ReactNexus() {
 
       id: lesson.id,
 
-      data: lesson,
+      data: adaptAuthoredCourseLesson(lesson, LEVEL_ID),
     }));
 
     const challenges = (content.challenges || []).map((challenge) => ({
@@ -631,7 +627,7 @@ function ReactNexus() {
   /* COMPLETE UNIT */
   /* ==================================================== */
 
-  const completeUnit = (unit) => {
+  const completeUnit = (unit, alreadySynced = false) => {
     if (!unit) {
       return 0;
     }
@@ -674,7 +670,7 @@ function ReactNexus() {
       updateWebWorldLevelProgress(userId, LEVEL_ID, nextPercent);
     }
 
-    recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
+    if (!alreadySynced) recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
 
     if (reward > 0) {
       setXpToast((current) => ({
@@ -781,13 +777,15 @@ function ReactNexus() {
       return;
     }
 
+    if (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data)) return;
+
     setSubmitting(true);
 
     setAiVerdict(null);
 
     try {
       const response = await submitWithAiJudge({
-        problemText: buildSubmitProblemText(activeUnit, "React Nexus", { language: "React (JSX)" }),
+        problemText: isAuthoredLesson(activeUnit.data) ? buildAuthoredProblemText(activeUnit.data, "React Nexus") : buildSubmitProblemText(activeUnit, "React Nexus", { language: "React (JSX)" }),
         studentCode: editorCode,
         lessonId: activeUnit.id,
         levelId: LEVEL_ID,
@@ -803,7 +801,15 @@ function ReactNexus() {
           key: (current?.key || 0) + 1,
         }));
 
-        completeUnit(activeUnit);
+        if (isAuthoredLesson(activeUnit.data)) {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, "lesson");
+          if (!saved?.success) throw new Error("Unable to save lesson progress.");
+          completeUnit(activeUnit, true);
+        } else {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, activeUnit.kind);
+          if (!saved?.success) throw new Error("Unable to save verified progress. Please retry.");
+          completeUnit(activeUnit, true);
+        }
       } else {
         triggerRobotReaction("sad");
 
@@ -927,6 +933,8 @@ function ReactNexus() {
   /* ==================================================== */
   /* RENDER */
   /* ==================================================== */
+
+
 
   return (
     <main className={styles.page}>
@@ -1181,13 +1189,16 @@ function ReactNexus() {
                   <span>{activeUnit.data.xp} XP</span>
                 </div>
 
-                {activeUnit.kind === "lesson" && (
+                {activeUnit.kind === "lesson" && isAuthoredLesson(activeUnit.data) ? (
+                  <NativeAuthoredContent key={activeUnit.id} lesson={activeUnit.data} styles={styles} levelId={LEVEL_ID}
+                    completed={isCompleted(activeUnit)} onCompleted={() => completeUnit(activeUnit, true)} />
+                ) : activeUnit.kind === "lesson" && (
                   <LessonExplanationPanel lessonId={activeUnit.data.id} />
                 )}
 
                 {/* BLOCKS */}
 
-                {activeUnit.kind === "lesson" &&
+                {activeUnit.kind === "lesson" && !isAuthoredLesson(activeUnit.data) &&
                   (activeUnit.data.blocks || []).map((block) => {
                     if (block.type === "animation") {
                       return (
@@ -1520,7 +1531,7 @@ function ReactNexus() {
                 <button
                   type="button"
                   className={styles.submitButton}
-                  disabled={running || submitting}
+                  disabled={running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
                   onClick={handleSubmitCode}
                 >
                   {submitting ? <Loader2 size={15} className={styles.spin} /> : <CheckCircle2 size={15} />}

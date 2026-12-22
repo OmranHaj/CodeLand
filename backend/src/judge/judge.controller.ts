@@ -113,8 +113,8 @@ export class JudgeController {
    */
   @Post('ai-submit')
   @HttpCode(HttpStatus.OK)
-  async aiSubmit(@Body() dto: AiJudgeDto) {
-    return this.judgeService.evaluateAiSubmission(dto);
+  async aiSubmit(@Request() req: RequestWithUser, @Body() dto: AiJudgeDto) {
+    return this.judgeService.evaluateCurriculumSubmission(req.user.id, dto);
   }
 
   /**

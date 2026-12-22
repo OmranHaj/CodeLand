@@ -1,3 +1,9 @@
+import { algorithmSampleCode } from "../../services/algorithmSample";
+import { AuthoredBlocks } from "../../components/Learning/AuthoredLesson";
+import CustomVisualization from "../../components/Learning/CustomVisualization";
+import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
+import { adaptAuthoredAlgorithmLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
+import useAuthoredLessons from "../../hooks/useAuthoredLessons";
 import { useState, useMemo, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import {
@@ -37,15 +43,42 @@ import styles from "./AlgorithmLab.module.css";
 // whether the student passes the quiz or the code challenge first.
 const LESSON_XP = 75;
 
+// Use exactly the existing quiz card styles for admin-authored quizzes as well.
+function AuthoredQuiz({ block, onPassed }) {
+  const [selected, setSelected] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const passed = submitted && selected === block.answer;
+  return <section className={styles.quizCard}>
+    <div className={styles.quizTag}><BookOpen size={13} /> <span>TEST YOUR UNDERSTANDING</span></div>
+    <h3 className={styles.quizQuestion}>{block.question}</h3>
+    <div className={styles.quizOptionsList}>
+      {block.options.map((option, index) => <button key={index} type="button"
+        className={`${styles.quizOption} ${selected === index ? styles.quizOptionSelected : ""}`}
+        disabled={passed} onClick={() => { setSelected(index); setSubmitted(false); }}>
+        <span className={styles.quizOptionLetter}>{String.fromCharCode(65 + index)}</span><span>{option}</span>
+      </button>)}
+    </div>
+    <button type="button" className={styles.submitQuizBtn} disabled={selected === null || passed}
+      onClick={() => { setSubmitted(true); if (selected === block.answer) onPassed(block.id); }}>
+      Submit Answer
+    </button>
+    {submitted && <div className={`${styles.feedbackBox} ${passed ? styles.feedbackSuccess : styles.feedbackError}`}>
+      <strong>{passed ? "✓ Outstanding! Correct answer!" : "✕ Not quite! Try again."}</strong>
+      {passed && block.explanation && <p>{block.explanation}</p>}
+    </div>}
+  </section>;
+}
+
 export default function AlgorithmLab() {
   const { sectorId } = useParams();
   const navigate = useNavigate();
   const userId = useMemo(() => userKey(), []);
 
   // Find sector from params or default to first
-  const currentSector = useMemo(() => {
+  const staticSector = useMemo(() => {
     return ALGO_SECTORS.find((s) => s.id === sectorId) || ALGO_SECTORS[0];
   }, [sectorId]);
+  const currentSector = useAuthoredLessons(staticSector.id, staticSector);
 
   const [activeLessonIdx, setActiveLessonIdx] = useState(0);
   const [worldProgress, setWorldProgress] = useState(() =>
@@ -58,7 +91,7 @@ export default function AlgorithmLab() {
       .then((res) => {
         if (cancelled || !res?.progress || !Array.isArray(res.progress)) return;
         const algoRecords = res.progress.filter((p) => p.levelId?.startsWith("algo-"));
-        if (algoRecords.length > 0) {
+        {
           const dbCompletedLessons = [];
           const dbCompletedSectors = [];
           algoRecords.forEach((rec) => {
@@ -73,10 +106,10 @@ export default function AlgorithmLab() {
           setWorldProgress((current) => ({
             ...current,
             completedLessons: Array.from(
-              new Set([...current.completedLessons, ...dbCompletedLessons])
+              new Set(dbCompletedLessons)
             ),
             completedSectors: Array.from(
-              new Set([...current.completedSectors, ...dbCompletedSectors])
+              new Set(dbCompletedSectors)
             ),
           }));
         }
@@ -115,7 +148,14 @@ export default function AlgorithmLab() {
     [userCode],
   );
 
-  const currentLesson = currentSector.lessons[activeLessonIdx] || currentSector.lessons[0];
+  const rawLesson = currentSector.lessons[activeLessonIdx] || currentSector.lessons[0];
+  const currentLesson = useMemo(() => adaptAuthoredAlgorithmLesson(rawLesson), [rawLesson]);
+  const authored = isAuthoredLesson(currentLesson);
+  const codingTask = getAuthoredCodingTask(currentLesson);
+  const authoredQuizzes = authored ? currentLesson.blocks.filter((block) => block.type === "quiz") : [];
+  const [passedAuthoredQuizzes, setPassedAuthoredQuizzes] = useState([]);
+  const [authoredSaving, setAuthoredSaving] = useState(false);
+  const [authoredError, setAuthoredError] = useState("");
 
   // Initialize/reset lesson-specific state
   useEffect(() => {
@@ -125,8 +165,10 @@ export default function AlgorithmLab() {
     setUserCode(currentLesson.starterCode || "");
     setCodeRunOutput(null);
     setAiVerdict(null);
-    setCustomInput("");
-    setShowCustomInput(false);
+    setCustomInput(currentLesson.sampleInput || "");
+    setShowCustomInput(Boolean(currentLesson.sampleInput));
+    setPassedAuthoredQuizzes([]);
+    setAuthoredError("");
     setRobotReaction("idle");
     setRobotMessage(
       `Welcome to the "${currentLesson.title}" lab! Check out the analogy and animation, then test your understanding!`
@@ -135,14 +177,56 @@ export default function AlgorithmLab() {
 
   const completedLessons = worldProgress?.completedLessons || [];
 
+  // The new coding mission must pass Submit. Quiz-only lessons still complete via their quizzes.
+  async function completeAuthoredLesson() {
+    if (authoredSaving) return false;
+    if (completedLessons.includes(currentLesson.id)) return true;
+    setAuthoredSaving(true);
+    setAuthoredError("");
+    try {
+      const result = await recordLessonCompletion(currentSector.id, currentLesson.id, currentLesson.xp, "lesson");
+      if (!result?.success) throw new Error("Unable to save progress. Please retry.");
+      const nextLessons = [...new Set([...completedLessons, currentLesson.id])];
+      const done = currentSector.lessons.every((lesson) => nextLessons.includes(lesson.id));
+      const nextProgress = {
+        ...worldProgress,
+        completedLessons: nextLessons,
+        completedSectors: done ? [...new Set([...(worldProgress.completedSectors || []), currentSector.id])] : (worldProgress.completedSectors || []),
+        xp: (worldProgress.xp || 0) + (Number(result.xpEarned) || 0),
+      };
+      setWorldProgress(nextProgress);
+      saveAlgoWorldProgress(userId, nextProgress);
+      return true;
+    } catch (error) {
+      setAuthoredError(error.message || "Unable to save progress.");
+      return false;
+    } finally { setAuthoredSaving(false); }
+  }
+
+  function handleAuthoredQuizPassed(id) {
+    const next = [...new Set([...passedAuthoredQuizzes, id])];
+    setPassedAuthoredQuizzes(next);
+    setRobotReaction("happy");
+    setRobotKey((previous) => previous + 1);
+    setRobotMessage(codingTask ? "Correct! Now complete the coding mission and press Submit." : "Excellent! You understood this concept.");
+    if (!codingTask && authoredQuizzes.every((quiz) => next.includes(quiz.id))) completeAuthoredLesson();
+  }
+
   // Handle Quiz Submission
-  const handleQuizSubmit = () => {
+  const handleQuizSubmit = async () => {
     if (selectedOption === null) return;
     const isCorrect = selectedOption === currentLesson.answer;
     setQuizSubmitted(true);
     setQuizIsCorrect(isCorrect);
 
     if (isCorrect) {
+      const saved = await recordLessonCompletion(currentSector.id, currentLesson.id, LESSON_XP, "lesson", selectedOption);
+      if (!saved?.success) {
+        setQuizSubmitted(false);
+        setQuizIsCorrect(false);
+        setRobotMessage("Unable to save quiz progress. Please try again.");
+        return;
+      }
       // Robot Happy Reaction!
       setRobotReaction("happy");
       setRobotKey((prev) => prev + 1);
@@ -152,7 +236,7 @@ export default function AlgorithmLab() {
       if (!completedLessons.includes(currentLesson.id)) {
         const nextLessons = [...completedLessons, currentLesson.id];
         let nextSectors = [...(worldProgress.completedSectors || [])];
-        const allDone = currentSector.lessons.every((l) => nextLessons.includes(l.id));
+        const allDone = saved.progress?.status === "COMPLETED";
         if (allDone && !nextSectors.includes(currentSector.id)) {
           nextSectors.push(currentSector.id);
         }
@@ -161,11 +245,11 @@ export default function AlgorithmLab() {
           ...worldProgress,
           completedLessons: nextLessons,
           completedSectors: nextSectors,
-          xp: (worldProgress.xp || 0) + LESSON_XP,
+          xp: (worldProgress.xp || 0) + (Number(saved.xpEarned) || 0),
         };
         setWorldProgress(nextProgress);
         saveAlgoWorldProgress(userId, nextProgress);
-        recordLessonCompletion(currentSector.id, currentLesson.id, LESSON_XP, "lesson");
+
 
         /*
         // MOCK DATA: Commented out legacy python storage sync
@@ -207,8 +291,8 @@ export default function AlgorithmLab() {
     setCodeRunOutput(null);
 
     // If student code is a standalone function and currentLesson has main(), synthesize complete code
-    let codeToExecute = userCode;
-    if (!codeToExecute.includes("main(") && currentLesson.cppCode && currentLesson.cppCode.includes("int main(")) {
+    let codeToExecute = authored ? userCode : algorithmSampleCode(currentLesson.id, userCode);
+    if (authored && !codeToExecute.includes("main(") && currentLesson.cppCode && currentLesson.cppCode.includes("int main(")) {
       const mainIdx = currentLesson.cppCode.indexOf("int main(");
       if (mainIdx !== -1) {
         const mainHarness = currentLesson.cppCode.slice(mainIdx);
@@ -277,7 +361,7 @@ export default function AlgorithmLab() {
     setIsSubmittingCode(true);
     setAiVerdict(null);
 
-    const problemText = [
+    const problemText = authored ? buildAuthoredProblemText(currentLesson, currentSector.title) : [
       `Algorithm Sector: ${currentSector.title} (${currentSector.code})`,
       `Lesson Title: ${currentLesson.title}`,
       `Concept: ${currentLesson.concept}`,
@@ -302,10 +386,22 @@ export default function AlgorithmLab() {
         setRobotKey((prev) => prev + 1);
         setRobotMessage("Awesome work! The AI Judge evaluated your code and it PASSED! 🎉🤖 Next lesson is now unlocked!");
 
-        if (!completedLessons.includes(currentLesson.id)) {
-          const nextLessons = [...completedLessons, currentLesson.id];
+        if (authored) {
+          const saved = await completeAuthoredLesson();
+          setRobotMessage(saved ? "Accepted! Your lesson progress has been saved." : "Code accepted, but progress could not be saved. Please submit again.");
+          return;
+        }
+
+        const savedLesson = await recordLessonCompletion(currentSector.id, currentLesson.id, LESSON_XP, "lesson");
+        const savedMastery = await recordLessonCompletion(currentSector.id, `${currentLesson.id}-quiz`, LESSON_XP, "challenge");
+        if (!savedLesson?.success || !savedMastery?.success) {
+          setRobotMessage("Code accepted, but progress could not be saved. Please submit again.");
+          return;
+        }
+        {
+          const nextLessons = [...new Set([...completedLessons, currentLesson.id])];
           let nextSectors = [...(worldProgress.completedSectors || [])];
-          const allDone = currentSector.lessons.every((l) => nextLessons.includes(l.id));
+          const allDone = savedMastery.progress?.status === "COMPLETED";
           if (allDone && !nextSectors.includes(currentSector.id)) {
             nextSectors.push(currentSector.id);
           }
@@ -314,16 +410,16 @@ export default function AlgorithmLab() {
             ...worldProgress,
             completedLessons: nextLessons,
             completedSectors: nextSectors,
-            xp: (worldProgress.xp || 0) + LESSON_XP,
+            xp: (worldProgress.xp || 0) + (Number(savedLesson.xpEarned) || 0) + (Number(savedMastery.xpEarned) || 0),
           };
           setWorldProgress(nextProgress);
           saveAlgoWorldProgress(userId, nextProgress);
-          recordLessonCompletion(currentSector.id, currentLesson.id, LESSON_XP, "lesson");
+
         }
 
         // Passing code is the lesson's Mastery Test, a challenge of its own on the server
         // ("<lesson id>-quiz"); without it a finished sector stays at 50%.
-        recordLessonCompletion(currentSector.id, `${currentLesson.id}-quiz`, LESSON_XP, "challenge");
+
       } else {
         setRobotReaction("sad");
         setRobotKey((prev) => prev + 1);
@@ -348,6 +444,7 @@ export default function AlgorithmLab() {
       setTimeout(() => setCopiedCode(false), 2000);
     }
   };
+
 
   return (
     <div className={styles.labPage}>
@@ -383,7 +480,7 @@ export default function AlgorithmLab() {
                   type="button"
                   className={`${styles.lessonTab} ${activeLessonIdx === idx ? styles.lessonTabActive : ""
                     }`}
-                  disabled={!isUnlocked}
+                  disabled={!isUnlocked || (authored && (authoredSaving || isSubmittingCode || isRunningCode))}
                   style={!isUnlocked ? { opacity: 0.45, cursor: "not-allowed" } : {}}
                   onClick={() => {
                     if (isUnlocked) setActiveLessonIdx(idx);
@@ -420,13 +517,35 @@ export default function AlgorithmLab() {
           {/* Left Column: Visual Explanation & 3D Visualizer & Youth Analogy */}
           <div className={styles.columnLeft}>
             {/* Interactive 3D / GSAP Visualizer */}
-            <AlgoVisualizer
-              lesson={currentLesson}
-              accent={currentSector.accent}
-            />
+            {authored ? currentLesson.blocks.filter((block) => ["custom-visualization", "animation"].includes(block.type)).map((block) => (
+              <section key={block.id} className={styles.codeCard}>
+                <div className={styles.codeHeader}>
+                  <div className={styles.codeBadge}><Sparkles size={16} /><span>{block.title || "LESSON VISUALIZATION"}</span></div>
+                </div>
+                {block.type === "custom-visualization" ? <CustomVisualization block={block} buttonClassName={styles.runCodeBtn} /> : <LessonAnimation animation={block} />}
+              </section>
+            )) : <AlgoVisualizer lesson={currentLesson} accent={currentSector.accent} />}
 
             {/* Youth-Friendly Analogy & Story Card */}
-            <section className={styles.youthAnalogyCard}>
+            {authored ? <>
+              <section className={styles.youthAnalogyCard}>
+                <div className={styles.analogyHeader}><h3 className={styles.analogyTitle}>{currentLesson.title}</h3><span className={styles.analogyTag}>{currentLesson.xp} XP</span></div>
+                {currentLesson.subtitle && <p className={styles.analogyText}>{currentLesson.subtitle}</p>}
+                {currentLesson.description && <p className={styles.analogyText}>{currentLesson.description}</p>}
+                {codingTask?.timeComplexity && <p className={styles.analogyText}>Time: {codingTask.timeComplexity}</p>}
+                {codingTask?.spaceComplexity && <p className={styles.analogyText}>Space: {codingTask.spaceComplexity}</p>}
+              </section>
+              {currentLesson.blocks.filter((block) => ["text", "tip", "code", "practice"].includes(block.type)).map((block) =>
+                block.type === "code" ? <section key={block.id} className={styles.codeCard}>
+                  <div className={styles.codeHeader}><div className={styles.codeBadge}><Code2 size={16} /><span>{block.title || "CODE EXAMPLE"}</span></div></div>
+                  <pre className={styles.codeBlock}><code>{block.code}</code></pre>
+                </section> : block.type === "practice" ? <AuthoredBlocks key={block.id} blocks={[block]} /> :
+                <section key={block.id} className={styles.youthAnalogyCard}>
+                  <h3 className={styles.analogyTitle}>{block.title || (block.type === "tip" ? "Quick Tip" : "Explanation")}</h3>
+                  <p className={styles.analogyText} style={{ whiteSpace: "pre-wrap" }}>{block.content}</p>
+                </section>
+              )}
+            </> : <section className={styles.youthAnalogyCard}>
               <div className={styles.analogyHeader}>
                 <h3 className={styles.analogyTitle}>
                   {currentLesson.analogyTitle || "Intuitive & Fun Explanation 💡"}
@@ -446,12 +565,12 @@ export default function AlgorithmLab() {
                   Space: {currentLesson.spaceComplexity}
                 </span>
               </div>
-            </section>
+            </section>}
 
-            <LessonExplanationPanel lessonId={currentLesson.id} />
+            {!authored && <LessonExplanationPanel lessonId={currentLesson.id} />}
 
             {/* C++ Code Showcase */}
-            <section className={styles.codeCard}>
+            {(!authored || codingTask) && <section className={styles.codeCard}>
               <div className={styles.codeHeader}>
                 <div className={styles.codeBadge}>
                   <Code2 size={16} />
@@ -471,13 +590,13 @@ export default function AlgorithmLab() {
               <pre className={styles.codeBlock}>
                 <code>{currentLesson.cppCode}</code>
               </pre>
-            </section>
+            </section>}
           </div>
 
           {/* Right Column: Quiz & Interactive Code Playground */}
           <div className={styles.columnRight}>
             {/* Multiple Choice Quiz */}
-            <section className={styles.quizCard}>
+            {authored ? authoredQuizzes.map((block) => <AuthoredQuiz key={currentLesson.id + block.id} block={block} onPassed={handleAuthoredQuizPassed} />) : <section className={styles.quizCard}>
               <div className={styles.quizTag}>
                 <BookOpen size={13} />
                 <span>TEST YOUR UNDERSTANDING · +{LESSON_XP} XP</span>
@@ -533,10 +652,19 @@ export default function AlgorithmLab() {
                   </p>
                 </div>
               )}
-            </section>
+            </section>}
+
+            {authored && !codingTask && <section className={styles.quizCard}>
+              {authoredError && <p role="alert">{authoredError}</p>}
+              <button type="button" className={styles.submitQuizBtn}
+                disabled={authoredSaving || completedLessons.includes(currentLesson.id) || !authoredQuizzes.every((quiz) => passedAuthoredQuizzes.includes(quiz.id))}
+                onClick={completeAuthoredLesson}>
+                {completedLessons.includes(currentLesson.id) ? "✓ Lesson completed" : authoredSaving ? "Saving…" : "Complete lesson"}
+              </button>
+            </section>}
 
             {/* Interactive Code Playground */}
-            <section className={styles.playgroundCard}>
+            {(!authored || codingTask) && <section className={styles.playgroundCard}>
               <div className={styles.playgroundHeader}>
                 <div className={styles.playgroundTag}>
                   <Terminal size={15} />
@@ -547,6 +675,15 @@ export default function AlgorithmLab() {
                   ONLINE JUDGE
                 </span>
               </div>
+
+              {codingTask && <div className={styles.youthAnalogyCard}>
+                <h3 className={styles.analogyTitle}>{codingTask.title || "Coding mission"}</h3>
+                <p className={styles.analogyText} style={{ whiteSpace: "pre-wrap" }}>{codingTask.content}</p>
+                {codingTask.sampleInput && <><strong>Sample input</strong><pre className={styles.codeBlock}>{codingTask.sampleInput}</pre></>}
+                {codingTask.expectedOutput && <><strong>Expected output</strong><pre className={styles.codeBlock}>{codingTask.expectedOutput}</pre></>}
+                {codingTask.hint && <details><summary>Hint</summary><p>{codingTask.hint}</p></details>}
+                {authoredError && <p role="alert">{authoredError}</p>}
+              </div>}
 
               {/* Monaco Code Editor */}
               <div className={styles.editorWrap}>
@@ -596,7 +733,7 @@ export default function AlgorithmLab() {
                   type="button"
                   className={styles.runCodeBtn}
                   style={{ flex: 1, marginTop: 0 }}
-                  onClick={handleRunCode}
+                  onClick={() => handleRunCode()}
                   disabled={isRunningCode || isSubmittingCode}
                 >
                   {isRunningCode ? (
@@ -690,7 +827,7 @@ export default function AlgorithmLab() {
                   )}
                 </div>
               )}
-            </section>
+            </section>}
           </div>
         </main>
       </div>

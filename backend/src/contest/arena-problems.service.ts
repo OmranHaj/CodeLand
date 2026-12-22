@@ -106,7 +106,7 @@ export class ArenaProblemsService {
       this.prisma.arenaTestCase.findMany({
         where: { problemId: id },
         orderBy: { order: 'asc' },
-        select: { order: true, kind: true, input: true, expectedOutput: true },
+        select: { id: true, order: true, kind: true, input: true, expectedOutput: true },
       }),
     ]);
     const preview = (text: string) => (text.length > 160 ? `${text.slice(0, 160)}… (${text.length} chars)` : text);
@@ -114,6 +114,7 @@ export class ArenaProblemsService {
       ...this.toAdminView(problem, { attemptCount, solvedCount, hintCount }),
       // Admin only: hidden tests are never part of any student response.
       hiddenTests: tests.map((t) => ({
+        id: t.id,
         number: t.order + 1,
         kind: t.kind,
         input: preview(t.input),
@@ -239,6 +240,7 @@ export class ArenaProblemsService {
           batchId,
         };
         const current = rowByTier.get(problem.difficultyIndex);
+        if (current) await tx.arenaTestCase.deleteMany({where: {problemId: current.id}});
         rows.push(
           current
             ? await tx.arenaProblem.update({ where: { id: current.id }, data })
@@ -315,9 +317,38 @@ export class ArenaProblemsService {
     return this.toAdminView(updated);
   }
 
+  async addHiddenTest(adminId: string, id: string, body: {input?: unknown; expectedOutput?: unknown}) {
+    const problem = await this.findProblemOrThrow(id);
+    if (problem.status !== ArenaProblemStatus.DRAFT) throw new ConflictException('Unpublish the problem before modifying tests.');
+    if (await this.prisma.arenaProblemAttempt.count({where:{problemId:id}})) throw new ConflictException('Students already attempted this problem; its hidden tests are locked.');
+    if (typeof body.input !== 'string' || typeof body.expectedOutput !== 'string' || body.input.length > 100000 || body.expectedOutput.length > 100000) throw new BadRequestException('Provide valid input and expected output (max 100,000 characters each).');
+    const input = body.input, expectedOutput = body.expectedOutput;
+    await this.prisma.$transaction(async tx => {
+      const existing = await tx.arenaTestCase.findMany({where: {problemId: id}});
+      if (existing.length >= 30) throw new BadRequestException('Maximum 30 hidden tests per problem.');
+      if (existing.some(test => test.input.trim() === input.trim()) || (Array.isArray(problem.examples) && problem.examples.some((example: any) => String(example.input).trim() === input.trim()))) throw new BadRequestException('Choose a distinct input that is not a public example.');
+      await tx.arenaTestCase.create({data: {problemId:id, order: Math.max(-1, ...existing.map(test => test.order)) + 1, kind:'edge', input, expectedOutput}});
+      await tx.adminAuditLog.create({data: {adminId, action:'ARENA_HIDDEN_TEST_ADDED', metadata:{problemId:id}}});
+    });
+    return this.getForAdmin(id);
+  }
+
+  async removeHiddenTest(adminId: string, id: string, testId: string) {
+    const problem = await this.findProblemOrThrow(id);
+    if (problem.status !== ArenaProblemStatus.DRAFT) throw new ConflictException('Unpublish the problem before modifying tests.');
+    if (await this.prisma.arenaProblemAttempt.count({where:{problemId:id}})) throw new ConflictException('Students already attempted this problem; its hidden tests are locked.');
+    await this.prisma.$transaction(async tx => {
+      const deleted = await tx.arenaTestCase.deleteMany({where:{id:testId, problemId:id}});
+      if (!deleted.count) throw new NotFoundException('Hidden test not found.');
+      await tx.adminAuditLog.create({data: {adminId, action:'ARENA_HIDDEN_TEST_REMOVED', metadata:{problemId:id,testId}}});
+    });
+    return this.getForAdmin(id);
+  }
+
   async setStatus(adminId: string, id: string, status: ArenaProblemStatus) {
     await this.findProblemOrThrow(id);
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (status === ArenaProblemStatus.PUBLISHED && await tx.arenaTestCase.count({where: {problemId:id}}) < 3) throw new BadRequestException('Add at least 3 distinct hidden tests before publishing.');
       const row = await tx.arenaProblem.update({
         where: { id },
         data: {

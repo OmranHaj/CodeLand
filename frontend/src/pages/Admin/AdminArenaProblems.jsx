@@ -28,6 +28,8 @@ import GenerateProblemModal from "../../components/Admin/GenerateProblemModal";
 import ArenaProblemEditModal from "../../components/Admin/ArenaProblemEditModal";
 import XpTierPicker from "../../components/Admin/XpTierPicker";
 import {
+  addArenaHiddenTest,
+  removeArenaHiddenTest,
   deleteArenaContest,
   deleteArenaProblem,
   fetchAdminArenaContests,
@@ -62,6 +64,34 @@ const STAGE_TAGS = {
 const LIVE_REGENERATE_MESSAGE = "This contest is live — regenerate it after it closes (20:00), so students keep their problems.";
 
 /** ISO -> value for <input type="datetime-local"> in the admin's local time. */
+function HiddenTestEditor({problem, onChange}) {
+  const [input, setInput] = useState("");
+  const [output, setOutput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(event) {
+    event.preventDefault(); setBusy(true); setError("");
+    try { onChange(await addArenaHiddenTest(problem.id, input, output)); setInput(""); setOutput(""); }
+    catch (err) { setError(err.message || "Unable to save test."); }
+    finally { setBusy(false); }
+  }
+  async function remove(testId) {
+    setBusy(true); setError("");
+    try { onChange(await removeArenaHiddenTest(problem.id, testId)); }
+    catch (err) { setError(err.message || "Unable to remove test."); }
+    finally { setBusy(false); }
+  }
+  if (problem.status !== "DRAFT") return <p>Unpublish this problem before editing tests.</p>;
+  return <form onSubmit={save} style={{display:"grid",gap:8,marginTop:12}}>
+    <p>At least 3 distinct non-public cases are required before publishing. Verify expected outputs with your reference solution.</p>
+    <label>Input<textarea rows={3} value={input} onChange={event=>setInput(event.target.value)} style={{width:"100%"}} /></label>
+    <label>Expected output<textarea rows={3} value={output} onChange={event=>setOutput(event.target.value)} style={{width:"100%"}} /></label>
+    <button className="admin-btn" type="submit" disabled={busy}>{busy ? "Saving…" : "Add hidden test"}</button>
+    {problem.hiddenTests?.map(test => <button key={test.id} className="admin-btn" type="button" disabled={busy} onClick={()=>remove(test.id)}>Remove hidden test #{test.number}</button>)}
+    {error && <p role="alert" style={{color:"#fb7185"}}>{error}</p>}
+  </form>;
+}
+
 function toLocalInput(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -805,7 +835,7 @@ export default function AdminArenaProblems() {
                     </div>
                     <p>
                       {preview.hiddenTests?.length
-                        ? "Submissions must pass every hidden test. Expected outputs come from the reference solution, cross-checked by a brute-force solution."
+                        ? "Submissions must pass every hidden test. Verify manually entered expected outputs against the reference solution."
                         : "No hidden tests: submissions are judged on the visible examples only, so hardcoded answers could pass."}
                     </p>
                     {preview.validationError && <p style={{ color: "#fb7185" }}>{preview.validationError}</p>}
@@ -819,6 +849,7 @@ export default function AdminArenaProblems() {
                         </pre>
                       </details>
                     )}
+                    <HiddenTestEditor key={preview.id} problem={preview} onChange={updated=>setPreview(current=>current?.id===updated.id ? updated : current)} />
                     {preview.referenceSolution && (
                       <details className="arena-raw">
                         <summary>Reference solution (Python)</summary>

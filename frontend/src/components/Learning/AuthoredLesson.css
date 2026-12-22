@@ -1,0 +1,16 @@
+.authored-lesson-page{min-height:100vh;background:#080e1b;color:#e2e8f0;padding:24px;font-family:Inter,system-ui,sans-serif}
+.authored-header{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1280px;margin:0 auto 24px;color:#a78bfa;font-weight:700;font-size:13px}
+.authored-layout{display:grid;grid-template-columns:minmax(180px,250px) minmax(0,1fr);gap:20px;max-width:1280px;margin:auto}
+.authored-sidebar,.authored-main,.authored-block{background:#111827;border:1px solid #293549;border-radius:16px;padding:20px;min-width:0}
+.authored-sidebar{align-self:start;display:grid;gap:8px}.authored-sidebar h2,.authored-block h2{font-size:17px;margin:0 0 12px;color:#f8fafc}
+.authored-sidebar button,.authored-quiz button:not(.authored-lesson-button){background:#172235;color:#cbd5e1;border:1px solid #334155;padding:12px;text-align:left;border-radius:10px;cursor:pointer}
+.authored-sidebar button[aria-current],.authored-quiz button.authored-selected{border-color:#a78bfa;background:#291d46}
+.authored-main h1{font-size:clamp(24px,4vw,36px);margin:12px 0;color:#f8fafc}
+.authored-block{margin:18px 0;background:#0d1525}.authored-prose{white-space:pre-wrap;line-height:1.75;color:#cbd5e1}
+.authored-block pre{white-space:pre;overflow:auto;background:#080e1b;padding:15px;border-radius:10px;color:#a5f3fc}.authored-muted{color:#a5b4fc;font-size:13px;text-transform:uppercase}
+.authored-quiz{display:grid;gap:10px}.authored-footer{border-top:1px solid #334155;padding-top:20px}
+.authored-lesson-button{border:1px solid #a78bfa;background:#5b3cc4;color:#fff;padding:10px 15px;border-radius:10px;cursor:pointer;font-weight:700}
+.authored-lesson-page button:disabled,.authored-lesson-button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:700px){.authored-layout{grid-template-columns:1fr}.authored-lesson-page{padding:12px}.authored-sidebar{max-height:230px;overflow:auto}}
+
+.authored-practice{display:grid;gap:12px}.authored-practice label{display:grid;gap:6px}.authored-practice textarea{width:100%;padding:12px;background:#080e1b;color:#a5f3fc;border:1px solid #334155;border-radius:10px;font-family:monospace;resize:vertical;box-sizing:border-box}

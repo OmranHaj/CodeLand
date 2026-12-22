@@ -280,9 +280,9 @@ function CppWorld() {
       .then((res) => {
         if (cancelled || !res?.progress || !Array.isArray(res.progress)) return;
         const cppRecords = res.progress.filter((p) => p.levelId?.startsWith("cpp-"));
-        if (cppRecords.length > 0) {
-          const completedLevelIds = [...(worldProgress.completedLevelIds || [])];
-          const levelProgress = { ...(worldProgress.levelProgress || {}) };
+        {
+          const completedLevelIds = [];
+          const levelProgress = {};
 
           cppRecords.forEach((rec) => {
             levelProgress[rec.levelId] = rec.progressPercent || 0;

@@ -134,7 +134,7 @@ describe('ArenaProblemsService', () => {
         findUnique: vi.fn(async () => (registered ? { id: 'r-1' } : null)),
       },
       arenaContest: { create: vi.fn(), update: vi.fn() },
-      arenaTestCase: { findMany: vi.fn(async () => hiddenTests) },
+      arenaTestCase: { findMany: vi.fn(async () => hiddenTests), deleteMany: vi.fn().mockResolvedValue({count:0}), count:vi.fn().mockResolvedValue(3) },
       $transaction: vi.fn(async (arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
     };
     judge = {
@@ -436,6 +436,12 @@ describe('ArenaProblemsService', () => {
       await expect(service.generate('admin-1', { description: 'A story about apples' })).rejects.toThrow();
       expect(contests.retireCurrentContests).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses publishing a problem without three hidden tests', async () => {
+      prisma.arenaTestCase.count.mockResolvedValue(2);
+      await expect(service.setStatus('admin-1', 'p-1', 'PUBLISHED' as any)).rejects.toThrow('3 distinct hidden tests');
+      expect(prisma.arenaProblem.update).not.toHaveBeenCalled();
     });
 
     it('refuses to regenerate a set once students attempted it', async () => {

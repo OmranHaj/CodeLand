@@ -262,6 +262,8 @@ export default function AdminStudio() {
       }
     } catch (err) {
       console.error("[AdminStudio] Submit error:", err);
+      // Builder lessons must be visible to other users, not only this browser.
+      if (lessonData.blocks?.some((block) => block.type === "lesson-builder")) throw err;
       // Fallback to local overlay if API failed
       if (formModalState.mode === "add") {
         const created = addLesson(selectedCourseId, lessonData);

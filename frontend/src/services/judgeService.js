@@ -53,7 +53,7 @@ export async function submitChallengeCode(challengeId, { code, language = "cpp" 
  * Evaluate student code using AI judge (ai/check_submit.py)
  * @param {{ problemText: string, studentCode: string, lessonId?: string, levelId?: string }} param0
  */
-export async function submitWithAiJudge({ problemText, studentCode, lessonId, levelId }) {
+export async function submitWithAiJudge({ problemText, studentCode, lessonId, levelId, customInput }) {
   return await apiRequest("/judge/ai-submit", {
     method: "POST",
     body: JSON.stringify({
@@ -61,6 +61,7 @@ export async function submitWithAiJudge({ problemText, studentCode, lessonId, le
       studentCode: String(studentCode || ""),
       lessonId: lessonId ? String(lessonId) : undefined,
       levelId: levelId ? String(levelId) : undefined,
+      customInput: customInput === undefined ? undefined : String(customInput),
     }),
   });
 }

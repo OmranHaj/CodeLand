@@ -1,3 +1,6 @@
+import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
+import { adaptAuthoredCourseLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
+import useAuthoredLessons from "../../hooks/useAuthoredLessons";
 import { useEffect, useMemo, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
@@ -142,7 +145,7 @@ function CppMemoryVault() {
 
   const userId = currentUser?.id || currentUser?.email || "guest";
 
-  const content = cppMemoryVaultContent;
+  const content = useAuthoredLessons(LEVEL_ID, cppMemoryVaultContent);
 
   const [learningProgress, setLearningProgress] = useState(() =>
     loadProgress(userId),
@@ -204,22 +207,16 @@ function CppMemoryVault() {
       .then((res) => {
         if (cancelled || !res?.progress || !Array.isArray(res.progress)) return;
         const dbLevelProg = res.progress.find((p) => p.levelId === LEVEL_ID);
-        if (dbLevelProg) {
+        {
           setLearningProgress((current) => ({
             ...current,
             completedLessonIds: Array.from(
-              new Set([
-                ...current.completedLessonIds,
-                ...(Array.isArray(dbLevelProg.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
-              ]),
+              new Set(Array.isArray(dbLevelProg?.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
             ),
             completedChallengeIds: Array.from(
-              new Set([
-                ...current.completedChallengeIds,
-                ...(Array.isArray(dbLevelProg.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
-              ]),
+              new Set(Array.isArray(dbLevelProg?.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
             ),
-            xp: Math.max(current.xp, Number(dbLevelProg.xp) || 0),
+            xp: Number(dbLevelProg?.xp) || 0,
           }));
         }
       })
@@ -278,7 +275,7 @@ function CppMemoryVault() {
     const lessons = (content.lessons || []).map((lesson) => ({
       id: lesson.id,
       kind: "lesson",
-      data: lesson,
+      data: adaptAuthoredCourseLesson(lesson, LEVEL_ID),
     }));
 
     const challenges = (content.challenges || []).map((challenge) => ({
@@ -480,7 +477,7 @@ function CppMemoryVault() {
     }));
   };
 
-  const completeUnit = (unit) => {
+  const completeUnit = (unit, alreadySynced = false) => {
     if (!unit) {
       return 0;
     }
@@ -526,7 +523,7 @@ function CppMemoryVault() {
       updateCppWorldLevelProgress(userId, LEVEL_ID, nextPercent);
     }
 
-    recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
+    if (!alreadySynced) recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
 
     if (reward > 0) {
       setXpToast((current) => ({
@@ -681,10 +678,12 @@ function CppMemoryVault() {
       return;
     }
 
+    if (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data)) return;
+
     setSubmitting(true);
     setAiVerdict(null);
 
-    const problemText = buildLessonProblemText(activeUnit, "C++ Memory Vault");
+    const problemText = isAuthoredLesson(activeUnit.data) ? buildAuthoredProblemText(activeUnit.data, "C++ Memory Vault") : buildLessonProblemText(activeUnit, "C++ Memory Vault");
 
     try {
       const response = await submitWithAiJudge({
@@ -692,6 +691,7 @@ function CppMemoryVault() {
         studentCode: editorCode,
         lessonId: activeUnit.id,
         levelId: LEVEL_ID,
+        customInput: isAuthoredLesson(activeUnit.data) ? undefined : customInput,
       });
 
       setAiVerdict(response);
@@ -702,7 +702,15 @@ function CppMemoryVault() {
           type: "success",
           key: (current?.key || 0) + 1,
         }));
-        completeUnit(activeUnit);
+        if (isAuthoredLesson(activeUnit.data)) {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, "lesson");
+          if (!saved?.success) throw new Error("Unable to save lesson progress.");
+          completeUnit(activeUnit, true);
+        } else {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, activeUnit.kind);
+          if (!saved?.success) throw new Error("Unable to save verified progress. Please retry.");
+          completeUnit(activeUnit, true);
+        }
       } else {
         triggerRobotReaction("sad");
         setFeedbackEffect((current) => ({
@@ -777,6 +785,8 @@ function CppMemoryVault() {
   if (!currentUser) {
     return null;
   }
+
+
 
   return (
     <main className={styles.page}>
@@ -995,7 +1005,7 @@ function CppMemoryVault() {
 
                 <p className={styles.subtitle}>{activeUnit.data.subtitle}</p>
 
-                {activeUnit.kind === "lesson" && (
+                {activeUnit.kind === "lesson" && !isAuthoredLesson(activeUnit.data) && (
                   <CppLessonAnimation
                     type={activeUnit.data.animation || activeUnit.data.id}
                     lesson={activeUnit.data}
@@ -1014,11 +1024,14 @@ function CppMemoryVault() {
                   <span>{activeUnit.data.xp} XP</span>
                 </div>
 
-                {activeUnit.kind === "lesson" && (
+                {activeUnit.kind === "lesson" && isAuthoredLesson(activeUnit.data) ? (
+                  <NativeAuthoredContent key={activeUnit.id} lesson={activeUnit.data} styles={styles} levelId={LEVEL_ID}
+                    completed={isCompleted(activeUnit)} onCompleted={() => completeUnit(activeUnit, true)} />
+                ) : activeUnit.kind === "lesson" && (
                   <LessonExplanationPanel lessonId={activeUnit.data.id} />
                 )}
 
-                {activeUnit.kind === "lesson" &&
+                {activeUnit.kind === "lesson" && !isAuthoredLesson(activeUnit.data) &&
                   (activeUnit.data.blocks || []).map((block) => {
                     if (block.type === "text") {
                       return (
@@ -1443,7 +1456,7 @@ function CppMemoryVault() {
                   fontWeight: 800,
                   boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
                 }}
-                disabled={running || submitting}
+                disabled={running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
                 onClick={handleSubmitCode}
               >
                 {submitting ? (

@@ -138,6 +138,18 @@ export class AdminArenaProblemsController {
    * Endpoint: GET /admin/arena/problems/:id
    * Full preview of a problem, including hint, image and generation metadata.
    */
+  @Post('problems/:id/hidden-tests')
+  @HttpCode(HttpStatus.OK)
+  async addHiddenTest(@Request() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: any) {
+    return this.arenaProblemsService.addHiddenTest(req.user.id, id, body || {});
+  }
+
+  @Delete('problems/:id/hidden-tests/:testId')
+  @HttpCode(HttpStatus.OK)
+  async removeHiddenTest(@Request() req: any, @Param('id', ParseUUIDPipe) id: string, @Param('testId', ParseUUIDPipe) testId: string) {
+    return this.arenaProblemsService.removeHiddenTest(req.user.id, id, testId);
+  }
+
   @Get('problems/:id')
   @HttpCode(HttpStatus.OK)
   async getOne(@Param('id', ParseUUIDPipe) id: string) {

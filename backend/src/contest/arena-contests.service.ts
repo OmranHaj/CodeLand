@@ -253,6 +253,9 @@ export class ArenaContestsService {
       window = nextContestWindow(now);
     }
 
+    const problems = await this.prisma.arenaProblem.findMany({where:{batchId:contestId}, select:{title:true, _count:{select:{testCases:true}}}});
+    const incomplete = problems.filter(problem => problem._count.testCases < 3);
+    if (!problems.length || incomplete.length) throw new BadRequestException(`Each problem needs at least 3 hidden tests before publishing: ${incomplete.map(problem=>problem.title).join(', ')}`);
     await this.prisma.$transaction([
       this.prisma.arenaProblem.updateMany({
         where: { batchId: contestId },

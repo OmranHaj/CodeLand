@@ -55,6 +55,7 @@ model User {
   orgJoinRequestsReceived                OrganizationJoinRequest[] @relation("JoinRequestOrganization")
   gameCompletions                        GameCompletion[]
   gameRecords                            GameRecord[]
+  curriculumAttempts                     CurriculumAttempt[]
 
   @@index([organizationId])
   @@index([role, status])
@@ -564,4 +565,21 @@ model GameRecord {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, gameId])
+}
+
+// Server-graded attempts for the original curriculum, separated from practice-arena stats.
+model CurriculumAttempt {
+  id          String   @id @default(uuid())
+  userId      String
+  levelSlug   String
+  unitSlug    String
+  unitType    String
+  sourceCode  String   @db.Text
+  verdict     String
+  method      String
+  feedback    String   @db.Text
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, levelSlug, unitSlug, unitType, verdict], map: "curriculum_attempt_lookup_idx")
 }

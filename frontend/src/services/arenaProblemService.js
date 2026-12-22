@@ -161,3 +161,10 @@ export async function submitArenaSolution(id, { code, language }) {
 export async function fetchMyArenaXp() {
   return apiRequest("/arena/me/xp");
 }
+
+export async function addArenaHiddenTest(id, input, expectedOutput) {
+  return apiRequest(`/admin/arena/problems/${id}/hidden-tests`, {method: "POST", body: JSON.stringify({input, expectedOutput})});
+}
+export async function removeArenaHiddenTest(id, testId) {
+  return apiRequest(`/admin/arena/problems/${id}/hidden-tests/${testId}`, {method: "DELETE"});
+}

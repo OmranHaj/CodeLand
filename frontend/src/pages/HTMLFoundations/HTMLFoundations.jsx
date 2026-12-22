@@ -1,3 +1,6 @@
+import { submitWithAiJudge } from "../../services/judgeService";
+import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
+import { adaptAuthoredCourseLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useState } from "react";
 import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
 import { useNavigate } from "react-router-dom";
@@ -442,22 +445,16 @@ function HTMLFoundations() {
 
         if (progressRes?.progress && Array.isArray(progressRes.progress)) {
           const dbLevelProg = progressRes.progress.find((p) => p.levelId === LEVEL_ID);
-          if (dbLevelProg) {
+          {
             setLearningProgress((current) => ({
               ...current,
               completedLessonIds: Array.from(
-                new Set([
-                  ...current.completedLessonIds,
-                  ...(Array.isArray(dbLevelProg.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedLessonIds) ? dbLevelProg.completedLessonIds : []),
               ),
               completedChallengeIds: Array.from(
-                new Set([
-                  ...current.completedChallengeIds,
-                  ...(Array.isArray(dbLevelProg.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
-                ]),
+                new Set(Array.isArray(dbLevelProg?.completedChallengeIds) ? dbLevelProg.completedChallengeIds : []),
               ),
-              xp: Math.max(current.xp, Number(dbLevelProg.xp) || 0),
+              xp: Number(dbLevelProg?.xp) || 0,
             }));
           }
         }
@@ -504,7 +501,7 @@ function HTMLFoundations() {
     const lessons = content.lessons.map((lesson) => ({
       kind: "lesson",
       id: lesson.id,
-      data: lesson,
+      data: adaptAuthoredCourseLesson(lesson, LEVEL_ID),
     }));
 
     const challenges = content.challenges.map((challenge) => ({
@@ -733,7 +730,7 @@ function HTMLFoundations() {
   /* COMPLETE UNIT */
   /* ==================================================== */
 
-  const completeUnit = (unit) => {
+  const completeUnit = (unit, alreadySynced = false) => {
     if (!unit) {
       return 0;
     }
@@ -775,7 +772,7 @@ function HTMLFoundations() {
       updateWebWorldLevelProgress(userId, LEVEL_ID, nextPercent);
     }
 
-    recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
+    if (!alreadySynced) recordLessonCompletion(LEVEL_ID, unit.id, reward, unit.kind);
 
     return reward;
   };
@@ -784,14 +781,58 @@ function HTMLFoundations() {
   /* CHECK ANSWER */
   /* ==================================================== */
 
-  const handleCheckAnswer = () => {
-    if (!activeUnit) {
+  const [authoredSubmitting, setAuthoredSubmitting] = useState(false);
+  const handleCheckAnswer = async () => {
+    if (!activeUnit || authoredSubmitting) {
       return;
     }
 
+    if (isAuthoredLesson(activeUnit.data)) {
+      if (!getAuthoredCodingTask(activeUnit.data) || authoredSubmitting) return;
+      setAuthoredSubmitting(true);
+      try {
+        const response = await submitWithAiJudge({
+          problemText: buildAuthoredProblemText(activeUnit.data, LEVEL_ID),
+          studentCode: editorCode,
+          lessonId: activeUnit.id,
+          levelId: LEVEL_ID,
+        });
+        const passed = response.verdict === "Accepted";
+        if (passed) {
+          const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, "lesson");
+          if (!saved?.success) throw new Error("Unable to save lesson progress.");
+          completeUnit(activeUnit, true);
+        }
+        setResult({ passed, message: response.feedback_ar || response.verdict });
+        triggerRobotReaction(passed ? "happy" : "sad");
+      } catch (error) {
+        setResult({ passed: false, message: error.message || "Unable to submit code." });
+        triggerRobotReaction("sad");
+      } finally { setAuthoredSubmitting(false); }
+      return;
+    }
+
+    const verifyLegacyCompletion = async (needsAssessment) => {
+      setAuthoredSubmitting(true);
+      try {
+        if (needsAssessment) {
+          const grade = await submitWithAiJudge({ problemText: activeUnit.data.title, studentCode: editorCode, lessonId: activeUnit.id, levelId: LEVEL_ID });
+          if (grade.verdict !== "Accepted") throw new Error(grade.feedback_ar || grade.verdict || "Assessment failed.");
+        }
+        const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, activeUnit.kind);
+        if (!saved?.success) throw new Error("Unable to save verified progress. Please retry.");
+        return true;
+      } catch (error) {
+        setResult({passed: false, message: error.message || "Assessment unavailable."});
+        triggerRobotReaction("sad");
+        return false;
+      } finally { setAuthoredSubmitting(false); }
+    };
+
     if (activeUnit.kind === "lesson") {
       if (!interactiveBlock) {
-        const reward = completeUnit(activeUnit);
+        if (!(await verifyLegacyCompletion(false))) return;
+        const reward = completeUnit(activeUnit, true);
 
         setResult({
           passed: true,
@@ -814,7 +855,8 @@ function HTMLFoundations() {
       setResult(validationResult);
 
       if (validationResult.passed) {
-        const reward = completeUnit(activeUnit);
+        if (!(await verifyLegacyCompletion(true))) return;
+        const reward = completeUnit(activeUnit, true);
 
         setShowHintPrompt(false);
         triggerFeedbackFx("success");
@@ -853,7 +895,8 @@ function HTMLFoundations() {
     });
 
     if (passed) {
-      const reward = completeUnit(activeUnit);
+      if (!(await verifyLegacyCompletion(true))) return;
+      const reward = completeUnit(activeUnit, true);
 
       setShowHintPrompt(false);
       triggerFeedbackFx("success");
@@ -979,6 +1022,8 @@ function HTMLFoundations() {
   /* ==================================================== */
   /* RENDER */
   /* ==================================================== */
+
+
 
   return (
     <main className={styles.page}>
@@ -1236,11 +1281,14 @@ function HTMLFoundations() {
               <span>{activeUnit.data.difficulty}</span>
             </div>
 
-            {activeUnit.kind === "lesson" && (
-              <LessonExplanationPanel lessonId={activeUnit.data.id} />
-            )}
+            {activeUnit.kind === "lesson" && isAuthoredLesson(activeUnit.data) ? (
+                  <NativeAuthoredContent key={activeUnit.id} lesson={activeUnit.data} styles={styles} levelId={LEVEL_ID}
+                    completed={isCompleted(activeUnit)} onCompleted={() => completeUnit(activeUnit, true)} />
+                ) : activeUnit.kind === "lesson" && (
+                  <LessonExplanationPanel lessonId={activeUnit.data.id} />
+                )}
 
-            {activeUnit.kind === "lesson" &&
+            {activeUnit.kind === "lesson" && !isAuthoredLesson(activeUnit.data) &&
               activeUnit.data.blocks
                 ?.filter((block) => block.type !== "interactive")
                 .map((block) => {
@@ -1531,9 +1579,10 @@ function HTMLFoundations() {
                 type="button"
                 className={styles.checkButton}
                 onClick={handleCheckAnswer}
+                disabled={authoredSubmitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
               >
                 <Check size={17} />
-                Check Answer
+                {isAuthoredLesson(activeUnit.data) ? (authoredSubmitting ? "Submitting…" : "Submit") : "Check Answer"}
               </button>
             )}
           </footer>

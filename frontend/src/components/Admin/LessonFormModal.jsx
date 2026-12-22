@@ -11,6 +11,8 @@ import {
   ChevronRight,
 } from "lucide-react";
 import gsap from "gsap";
+import LessonBlocksEditor from "./LessonBlocksEditor";
+import { AUTHORED_LESSON, isAuthoredLesson, validateAuthoredBlocks } from "../../services/authoredLesson";
 
 export default function LessonFormModal({
   isOpen,
@@ -40,6 +42,8 @@ export default function LessonFormModal({
     code: "",
   });
 
+  const builderMode = mode === "add" || isAuthoredLesson(lesson);
+  const [blocks, setBlocks] = useState([]);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
   const [isDirty, setIsDirty] = useState(false);
@@ -55,6 +59,9 @@ export default function LessonFormModal({
       setTouched({});
       setIsDirty(false);
       setIsSubmitting(false);
+      setBlocks(mode === "edit" && isAuthoredLesson(lesson)
+        ? lesson.blocks.filter((block) => block.type !== AUTHORED_LESSON)
+        : []);
 
       if (mode === "edit" && lesson) {
         let extractedCode = lesson.code || "";
@@ -241,6 +248,10 @@ export default function LessonFormModal({
     setTouched(allTouched);
 
     const validationErrors = validate(formData);
+    if (builderMode) {
+      const blocksError = validateAuthoredBlocks(blocks);
+      if (blocksError) validationErrors.form = blocksError;
+    }
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -252,6 +263,10 @@ export default function LessonFormModal({
       await Promise.resolve(
         onSubmit({
           ...formData,
+          ...(builderMode ? {
+            code: undefined,
+            blocks: [{ id: "lesson-builder", type: AUTHORED_LESSON, version: 1 }, ...blocks],
+          } : {}),
           order: Number(formData.order),
           estimatedMinutes: Number(formData.estimatedMinutes),
           xp: Number(formData.xp),
@@ -496,7 +511,14 @@ export default function LessonFormModal({
               />
             </div>
 
-            {/* Code Snippet */}
+            {builderMode ? (
+              <LessonBlocksEditor
+                blocks={blocks}
+                courseId={course?.id}
+                language={course?.defaultLanguage || "javascript"}
+                onChange={(next) => { setBlocks(next); setIsDirty(true); }}
+              />
+            ) : (
             <div className="admin-field-group full-width">
               <div className="admin-field-label-row">
                 <label htmlFor="lesson-code">Starter / Example Code</label>
@@ -514,7 +536,10 @@ export default function LessonFormModal({
                 spellCheck="false"
               />
             </div>
+            )}
           </div>
+
+          {errors.form && <p className="admin-inline-error" role="alert">{errors.form}</p>}
 
           {/* Footer Actions */}
           <div className="admin-modal-footer">

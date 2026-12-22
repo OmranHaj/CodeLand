@@ -16,6 +16,7 @@ import AlgoCameraRig from "../../components/AlgorithmWorld/AlgoCameraRig";
 import { ALGO_SECTORS, ALGO_WORLD_CAMERA, loadAlgoWorldProgress } from "../../data/algorithmWorldLevels";
 import { userKey } from "../../services/learningHub";
 import { fetchStudentProgress } from "../../services/learningContentService";
+import { apiRequest } from "../../services/api";
 import styles from "./AlgorithmWorld.module.css";
 
 export default function PythonWorld() {
@@ -27,13 +28,19 @@ export default function PythonWorld() {
     loadAlgoWorldProgress(userId)
   );
 
+  const [publishedCounts, setPublishedCounts] = useState(null);
+  const [serverPercent, setServerPercent] = useState(null);
   useEffect(() => {
     let cancelled = false;
+    apiRequest("/learning/levels").then(levels => {
+      if (!cancelled && Array.isArray(levels)) setPublishedCounts(Object.fromEntries(levels.filter(level => level.id?.startsWith("algo-")).map(level => [level.id, level.totalLessons])));
+    }).catch(() => {});
     fetchStudentProgress()
       .then((res) => {
         if (cancelled || !res?.progress || !Array.isArray(res.progress)) return;
         const algoRecords = res.progress.filter((p) => p.levelId?.startsWith("algo-"));
-        if (algoRecords.length > 0) {
+        setServerPercent(res.trackProgress?.find(track => track.id === "algorithm-master")?.percent ?? null);
+        {
           const dbCompletedLessons = [];
           const dbCompletedSectors = [];
           algoRecords.forEach((rec) => {
@@ -48,10 +55,10 @@ export default function PythonWorld() {
           setWorldProgress((current) => ({
             ...current,
             completedLessons: Array.from(
-              new Set([...current.completedLessons, ...dbCompletedLessons])
+              new Set(dbCompletedLessons)
             ),
             completedSectors: Array.from(
-              new Set([...current.completedSectors, ...dbCompletedSectors])
+              new Set(dbCompletedSectors)
             ),
           }));
         }
@@ -101,13 +108,13 @@ export default function PythonWorld() {
   const completedLessons = worldProgress?.completedLessons || [];
 
   const totalLessons = useMemo(
-    () => ALGO_SECTORS.reduce((acc, s) => acc + s.lessons.length, 0),
-    []
+    () => ALGO_SECTORS.reduce((acc, s) => acc + (publishedCounts?.[s.id] ?? s.lessons.length), 0),
+    [publishedCounts]
   );
 
-  const progressPercent = Math.round(
+  const progressPercent = serverPercent ?? Math.min(100, Math.round(
     (completedLessons.length / Math.max(totalLessons, 1)) * 100
-  );
+  ));
 
   const [enteringSector, setEnteringSector] = useState(null);
 
@@ -271,7 +278,7 @@ export default function PythonWorld() {
               <span className={styles.levelCode}>{selectedSector.code} · SECTOR {selectedSector.order}</span>
               <div className={styles.levelStatus}>
                 <Sparkles size={14} />
-                <span>{selectedSector.lessons.length} LESSONS AVAILABLE</span>
+                <span>{publishedCounts?.[selectedSector.id] ?? selectedSector.lessons.length} LESSONS AVAILABLE</span>
               </div>
             </div>
 

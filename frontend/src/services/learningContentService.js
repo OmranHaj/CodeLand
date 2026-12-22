@@ -14,6 +14,7 @@ import cppStlCommandContent from "../data/cppStlCommandContent";
 import cppFinalSystemContent from "../data/cppFinalSystemContent";
 import { apiRequest } from "./api";
 import { getCourseLessons } from "./adminLessonService.js";
+import { mergeAuthoredLessons } from "./authoredLesson.js";
 
 /* ====================================================== */
 /* CONFIG */
@@ -102,7 +103,7 @@ function normalizeLevelContent(content) {
     }
   }
 
-  const lessons = getPublishedItems(sortByOrder(rawLessons));
+  const lessons = getPublishedItems(sortByOrder(mergeAuthoredLessons(rawLessons, content.lessons || [])));
   const challenges = getPublishedItems(sortByOrder(content.challenges || []));
 
   return {
@@ -424,14 +425,14 @@ export function getLearningContentConfig() {
 /* ====================================================== */
 
 // The server awards the lesson's XP from the database; _xp is ignored and kept so existing callers still work.
-export async function recordLessonCompletion(levelId, lessonId, _xp, unitType = "lesson") {
+export async function recordLessonCompletion(levelId, lessonId, _xp, unitType = "lesson", quizAnswer = undefined) {
   try {
     const token = localStorage.getItem("codeland_token");
     if (!token) return null;
 
     return await apiRequest("/learning/complete-lesson", {
       method: "POST",
-      body: JSON.stringify({ levelId, lessonId, unitType }),
+      body: JSON.stringify({ levelId, lessonId, unitType, quizAnswer }),
     });
   } catch (err) {
     console.warn("[CodeLand] Progress sync warning:", err);

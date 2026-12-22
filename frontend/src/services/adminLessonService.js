@@ -1,3 +1,4 @@
+import { isAuthoredLesson } from "./authoredLesson.js";
 import { WEB_WORLD_LEVELS_BASE } from "../data/webWorldLevels.js";
 import { CPP_WORLD_LEVELS_BASE } from "../data/cppWorldLevels.js";
 import { ALGO_SECTORS } from "../data/algorithmWorldLevels.js";
@@ -823,7 +824,7 @@ export async function updateLessonInDB(courseId, lessonId, updates) {
 
   // 3. Keep local overlay in sync if present
   try {
-    updateLesson(courseId, lessonId, updates);
+    if (!isAuthoredLesson(dbLesson)) updateLesson(courseId, lessonId, updates);
   } catch {
     // Ignore overlay errors when using live DB
   }
@@ -876,7 +877,8 @@ export async function createLessonInDB(courseId, lessonData) {
 
   // 3. Keep local overlay updated
   try {
-    addLesson(courseId, createdDbLesson || lessonData);
+    if (!isAuthoredLesson(createdDbLesson || lessonData)) addLesson(courseId, createdDbLesson || lessonData);
+    else if (!dbCurriculumCache.levelsBySlug[courseId]) await fetchAdminCurriculumFromDB();
   } catch {
     // Ignore
   }

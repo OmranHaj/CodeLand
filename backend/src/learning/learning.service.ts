@@ -6,11 +6,50 @@ import { PRACTICE_CHALLENGE_ANSWERS, PRACTICE_CHALLENGE_XP } from './practice-ch
 import { withStudentXpLock } from './xp-lock.util.js';
 import { creditStudySeconds } from './study-time.util.js';
 import { loadLevelCatalog } from './level-catalog.js';
+import { CURRICULUM_ASSESSMENTS } from './curriculum-assessments.js';
 import { buildSubjectMastery } from '../organization-dashboard/student-insights.util.js';
 import {
   computeEffectiveStreak,
   computeStreakOnActivity,
 } from './streak.util.js';
+
+// Validate only builder-authored content; legacy lessons retain their existing contract.
+function validateAuthoredLessonBlocks(blocks: any[]) {
+  if (!blocks.some((block) => block?.type === 'lesson-builder')) return;
+  const marker = blocks[0];
+  const content = blocks.slice(1);
+  if (marker?.type !== 'lesson-builder' || marker.version !== 1 ||
+      content.length < 1 || content.length > 50 || JSON.stringify(blocks).length > 60500) {
+    throw new BadRequestException('Invalid lesson builder content.');
+  }
+  if (content.filter((block) => block?.type === 'coding-task').length > 1) {
+    throw new BadRequestException('Only one graded coding task is allowed per lesson.');
+  }
+  const ids = new Set<string>();
+  const nonempty = (value: any) => typeof value === 'string' && value.trim().length > 0;
+  for (const block of content) {
+    if (!block || !nonempty(block.id) || ids.has(block.id) ||
+        !['text', 'tip', 'code', 'custom-visualization', 'quiz', 'animation', 'practice', 'coding-task'].includes(block.type)) {
+      throw new BadRequestException('Invalid lesson content block.');
+    }
+    ids.add(block.id);
+    if (['text', 'tip', 'practice'].includes(block.type) && !nonempty(block.content) ||
+        block.type === 'code' && !nonempty(block.code) ||
+        block.type === 'animation' && !nonempty(block.template) ||
+        block.type === 'coding-task' && (!['cpp', 'html', 'css', 'javascript', 'jsx'].includes(block.language) ||
+          !nonempty(block.content) || !nonempty(block.starterCode) || !nonempty(block.referenceCode) ||
+          ['sampleInput', 'expectedOutput', 'timeComplexity', 'spaceComplexity', 'starterHtml', 'starterCss', 'hint'].some(
+            (key) => block[key] !== undefined && typeof block[key] !== 'string')) ||
+        block.type === 'custom-visualization' && (!nonempty(block.html) ||
+          (block.css !== undefined && typeof block.css !== 'string') ||
+          (block.javascript !== undefined && typeof block.javascript !== 'string')) ||
+        block.type === 'quiz' && (!nonempty(block.question) || !Array.isArray(block.options) ||
+          block.options.length < 2 || block.options.some((option: any) => !nonempty(option)) ||
+          !Number.isInteger(block.answer) || block.answer < 0 || block.answer >= block.options.length)) {
+      throw new BadRequestException('Incomplete lesson content block.');
+    }
+  }
+}
 
 @Injectable()
 export class LearningService {
@@ -128,26 +167,27 @@ export class LearningService {
     levelSlug: string,
     unitSlug: string,
     unitType?: 'lesson' | 'challenge',
+    quizAnswer?: number,
   ) {
     const normalizedLevelSlug = levelSlug.trim().toLowerCase();
-    const normalizedUnitSlug = unitSlug.trim().toLowerCase();
+    let normalizedUnitSlug = unitSlug.trim().toLowerCase();
 
     // 1. Verify level exists and load lessons + challenges
     const level = await this.prisma.level.findUnique({
       where: { slug: normalizedLevelSlug },
       include: {
         track: true,
-        lessons: { where: { status: 'published' } },
-        challenges: { where: { status: 'published' } },
+        lessons: { where: { status: 'published' }, orderBy: {order: 'asc'} },
+        challenges: { where: { status: 'published' }, orderBy: {order: 'asc'} },
       },
     });
 
-    if (!level) {
+    if (!level || level.status !== 'published') {
       throw new NotFoundException(`Level "${normalizedLevelSlug}" not found.`);
     }
 
     const lesson = level.lessons.find((l) => l.slug === normalizedUnitSlug);
-    const challenge = level.challenges.find((c) => c.slug === normalizedUnitSlug);
+    const challenge = level.challenges.find((c) => c.slug === normalizedUnitSlug || c.id === normalizedUnitSlug);
     // A slug can exist in both lists; the client's unitType only picks between real units.
     const unit = unitType === 'challenge' ? (challenge ?? lesson) : (lesson ?? challenge);
 
@@ -158,6 +198,10 @@ export class LearningService {
     }
 
     const isChallenge = unit === challenge;
+    if (isChallenge && challenge) normalizedUnitSlug = challenge.slug || challenge.id;
+    const assessmentSlug = normalizedLevelSlug.startsWith('algo-') && isChallenge && normalizedUnitSlug.endsWith('-quiz') ? normalizedUnitSlug.slice(0, -5) : normalizedUnitSlug;
+    const assessment = CURRICULUM_ASSESSMENTS[`${normalizedLevelSlug}/${assessmentSlug}`];
+    const authored = !!lesson && Array.isArray(lesson.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
     const unitXp = Math.max(0, unit.xp ?? 0);
 
     const totalLessons = level.lessons.length;
@@ -182,10 +226,24 @@ export class LearningService {
           : [];
 
         const completedIds = isChallenge ? completedChallengeIds : completedLessonIds;
-        const isNew = !completedIds.includes(normalizedUnitSlug);
+        const isNew = !completedIds.includes(normalizedUnitSlug) && !(isChallenge && challenge && completedIds.includes(challenge.id));
+        if (isNew && !authored) {
+          const previousLessons = level.lessons.slice(0, isChallenge ? level.lessons.length : level.lessons.findIndex(item => item.slug === normalizedUnitSlug));
+          // Original algorithm mastery tests follow their own concept rather than every sector quiz.
+          const algorithmMastery = isChallenge && normalizedLevelSlug.startsWith('algo-') && normalizedUnitSlug.endsWith('-quiz');
+          const prerequisitesMet = algorithmMastery ? completedLessonIds.includes(assessmentSlug) : previousLessons.every(item => completedLessonIds.includes(item.slug)) && (!isChallenge || level.challenges.slice(0, level.challenges.findIndex(item => (item.slug || item.id) === normalizedUnitSlug)).every(item => completedChallengeIds.includes(item.slug || item.id) || completedChallengeIds.includes(item.id)));
+          if (!prerequisitesMet) throw new BadRequestException('Finish earlier units before completing this unit.');
+          const correctQuiz = !isChallenge && normalizedLevelSlug.startsWith('algo-') && assessment?.answer !== undefined && quizAnswer === assessment.answer;
+          if ((assessment || isChallenge) && !correctQuiz) {
+            const accepted = assessment ? await tx.curriculumAttempt.findFirst({ where: { userId, levelSlug: normalizedLevelSlug, unitSlug: assessmentSlug, unitType: assessment.kind, verdict: 'Accepted' }, select: { id: true } }) : null;
+            // The original Judge0 challenge endpoint may also have an actual accepted test submission.
+            const realTestCount = !accepted && isChallenge && challenge ? await tx.testCase.count({where: {challengeId: challenge.id}}) : 0;
+            const tested = realTestCount > 0 && challenge ? await tx.codeSubmission.findFirst({ where: { userId, challengeId: challenge.id, status: 'ACCEPTED', totalTests: realTestCount, passedTests: realTestCount }, select: { id: true } }) : null;
+            if (!accepted && !tested) throw new BadRequestException('Complete the quiz or pass the server assessment first.');
+          }
+        }
         if (isNew) completedIds.push(normalizedUnitSlug);
-
-        const totalCompleted = completedLessonIds.length + completedChallengeIds.length;
+        const totalCompleted = level.lessons.filter(item => completedLessonIds.includes(item.slug)).length + level.challenges.filter(item => completedChallengeIds.includes(item.slug || item.id) || completedChallengeIds.includes(item.id)).length;
         const progressPercent = Math.min(100, Math.round((totalCompleted / totalUnits) * 100));
         const status = progressPercent >= 100 ? 'COMPLETED' : 'IN_PROGRESS';
         const xpToAdd = isNew ? unitXp : 0;
@@ -216,53 +274,16 @@ export class LearningService {
           },
         });
 
+        // XP and the completion are committed together, so retries cannot leave an earned reward missing.
+        if (xpToAdd > 0) await tx.user.update({where: {id: userId}, data: {totalXp: {increment: xpToAdd}}});
         return { updatedProgress: progress, isNewCompletion: isNew, actualXpToAdd: xpToAdd };
       },
     );
 
-    // 4. Record student activity and update daily streak
-    const streakInfo = await this.recordActivityAndStreak(userId, {
-      isLesson: !isChallenge,
-      isChallenge: isChallenge,
-      xpEarned: actualXpToAdd,
-    });
-
-    // 5. If this unit was a challenge, record it in ChallengeSubmission table
-    if (isChallenge) {
-      await this.prisma.challengeSubmission.create({
-        data: {
-          userId,
-          challengeId: normalizedUnitSlug,
-          submittedCode: 'Completed in curriculum track',
-          passed: true,
-          xpEarned: actualXpToAdd,
-        },
-      });
-    }
-
-    // 6. If this unit was a project showcase, record ProjectSubmission
-    if (
-      normalizedLevelSlug === 'project-showcase' ||
-      normalizedUnitSlug.includes('project') ||
-      normalizedUnitSlug.includes('showcase')
-    ) {
-      const priorProject = await this.prisma.projectSubmission.findFirst({
-        where: { userId, levelId: normalizedLevelSlug },
-      });
-
-      if (!priorProject) {
-        await this.prisma.projectSubmission.create({
-          data: {
-            userId,
-            levelId: normalizedLevelSlug,
-            sourceCode: `Project completed: ${normalizedUnitSlug}`,
-            reviewChecks: { unitSlug: normalizedUnitSlug, status: 'passed' },
-            score: 100,
-            passed: true,
-          },
-        });
-      }
-    }
+    // Duplicate completions must not inflate activity or create fake submission rows.
+    const streakInfo = isNewCompletion ? await this.recordActivityAndStreak(userId, {
+      isLesson: !isChallenge, isChallenge, xpEarned: actualXpToAdd, creditTotalXp: false,
+    }) : await this.prisma.user.findUnique({where: {id: userId}, select: {streakDays: true}});
 
     return {
       success: true,
@@ -270,7 +291,7 @@ export class LearningService {
       isChallenge,
       xpEarned: actualXpToAdd,
       progress: updatedProgress,
-      streakDays: streakInfo.streakDays,
+      streakDays: streakInfo?.streakDays ?? 0,
     };
   }
 
@@ -442,11 +463,20 @@ export class LearningService {
       })) ?? [];
 
     // Per-track % from completed units, the same figure the organization dashboard shows.
-    const { subjectMastery } = buildSubjectMastery(progressRecords, await loadLevelCatalog(this.prisma));
+    const catalog = await loadLevelCatalog(this.prisma);
+    const currentProgress = progressRecords.map(record => {
+      const level = catalog.find(item => item.slug === record.levelId);
+      if (!level) return record;
+      const lessons = Array.isArray(record.completedLessonIds) ? (record.completedLessonIds as string[]).filter(id => level.lessonIds?.has(id)) : [];
+      const challenges = Array.isArray(record.completedChallengeIds) ? [...new Set((record.completedChallengeIds as string[]).flatMap(id => level.challengeAliases?.get(id) || []))] : [];
+      const percent = level.totalUnits ? Math.min(100, Math.round((new Set(lessons).size + challenges.length) / level.totalUnits * 100)) : 0;
+      return { ...record, completedLessonIds: [...new Set(lessons)], completedChallengeIds: challenges, progressPercent: percent, status: percent === 100 ? 'COMPLETED' as const : percent > 0 ? 'IN_PROGRESS' as const : 'LOCKED' as const };
+    });
+    const { subjectMastery } = buildSubjectMastery(currentProgress, catalog);
 
     return {
       user,
-      progress: progressRecords,
+      progress: currentProgress,
       practiceChallengesPassed: practicePassed.length,
       trackProgress: subjectMastery.map(({ id, title, percent }) => ({ id, title, percent })),
     };
@@ -489,15 +519,17 @@ export class LearningService {
         },
       });
 
+      if (xpToAdd > 0) await tx.user.update({where: {id: userId}, data: {totalXp: {increment: xpToAdd}}});
       return { submission: created, isNewPass: isNew, actualXpToAdd: xpToAdd };
     });
 
     let streakInfo = null;
-    if (passed) {
+    if (isNewPass) {
       // Record activity and update streak + daily activity + XP + milestones
       streakInfo = await this.recordActivityAndStreak(userId, {
         isChallenge: true,
         xpEarned: actualXpToAdd,
+        creditTotalXp: false,
       });
     }
 
@@ -547,31 +579,11 @@ export class LearningService {
     passed: boolean = true,
   ) {
     const normalizedLevelId = String(levelId || 'project-showcase').trim().toLowerCase();
-
+    if (normalizedLevelId !== 'project-showcase') throw new BadRequestException('Invalid project level.');
     const submission = await this.prisma.projectSubmission.create({
-      data: {
-        userId,
-        levelId: normalizedLevelId,
-        sourceCode: sourceCode || '',
-        reviewChecks: reviewChecks || {},
-        score: score ?? 100,
-        passed: passed ?? true,
-      },
+      data: { userId, levelId: normalizedLevelId, sourceCode: sourceCode || '', reviewChecks: {status: 'ungraded'}, score: 0, passed: false },
     });
-
-    let streakInfo = null;
-    if (passed) {
-      streakInfo = await this.recordActivityAndStreak(userId, {
-        isProject: true,
-        xpEarned: 0,
-      });
-    }
-
-    return {
-      success: true,
-      submission,
-      streakDays: streakInfo?.streakDays,
-    };
+    return { success: true, submission };
   }
 
   /**
@@ -672,11 +684,11 @@ export class LearningService {
 
     // 2. Practice arena challenges passed
     const passedChallenges = user.ChallengeSubmission.filter((c) => c.passed);
-    await awardIfEligible('challenge-gladiator', passedChallenges.length >= 1);
+    await awardIfEligible('challenge-gladiator', passedChallenges.length >= 1 || user.LearningProgress.some(progress => Array.isArray(progress.completedChallengeIds) && progress.completedChallengeIds.length > 0));
 
     // 3. Project milestone: Submitting first project
     const hasProjectSubmission =
-      user.submissions.length > 0 ||
+      user.submissions.some((submission) => submission.passed) ||
       user.LearningProgress.some(
         (p) =>
           p.levelId === 'project-showcase' &&
@@ -761,9 +773,12 @@ export class LearningService {
     if (Number.isFinite(Number(updates.xp))) dataToUpdate.xp = Math.max(0, Number(updates.xp));
     if (Number.isFinite(Number(updates.estimatedMinutes)))
       dataToUpdate.estimatedMinutes = Math.max(1, Number(updates.estimatedMinutes));
-    if (updates.blocks) dataToUpdate.blocks = updates.blocks;
+    if (Array.isArray(updates.blocks)) {
+      validateAuthoredLessonBlocks(updates.blocks);
+      dataToUpdate.blocks = updates.blocks;
+    }
 
-    if (typeof updates.code === 'string') {
+    if (!Array.isArray(updates.blocks) && typeof updates.code === 'string') {
       const currentBlocks = Array.isArray(lesson.blocks) ? [...(lesson.blocks as any[])] : [];
       const codeBlockIdx = currentBlocks.findIndex((b: any) => b && (b.type === 'code' || b.code !== undefined));
       if (codeBlockIdx >= 0) {
@@ -828,6 +843,7 @@ export class LearningService {
               : []),
           ];
 
+    validateAuthoredLessonBlocks(blocks);
     const created = await this.prisma.lesson.create({
       data: {
         levelId: level.id,
