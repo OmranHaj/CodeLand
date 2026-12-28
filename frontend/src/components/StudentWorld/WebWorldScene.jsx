@@ -943,7 +943,13 @@ function FloatingIsland({ level, index, selected, onSelect, onLocked }) {
           <div className={styles.levelLabelTop}>
             <span>{level.order}</span>
 
-            {locked ? <LockKeyhole size={11} /> : <strong>CURRENT</strong>}
+            {locked ? (
+              <LockKeyhole size={11} />
+            ) : level.status === "completed" ? (
+              <strong>COMPLETED</strong>
+            ) : (
+              <strong>{level.status === "current" ? "CURRENT" : "AVAILABLE"}</strong>
+            )}
           </div>
 
           <h3>{level.title}</h3>

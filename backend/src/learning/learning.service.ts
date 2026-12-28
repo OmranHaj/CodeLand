@@ -13,6 +13,48 @@ import {
   computeStreakOnActivity,
 } from './streak.util.js';
 
+const MAX_LESSON_HIDDEN_TESTS = 30;
+
+function normalizeLessonHiddenTests(raw: unknown): Array<{ order: number; input: string; expectedOutput: string }> {
+  if (!Array.isArray(raw)) {
+    throw new BadRequestException('Hidden tests must be a list.');
+  }
+  if (raw.length > MAX_LESSON_HIDDEN_TESTS) {
+    throw new BadRequestException(`Maximum ${MAX_LESSON_HIDDEN_TESTS} hidden tests per lesson.`);
+  }
+  const seen = new Set<string>();
+  return raw.map((item: any, index: number) => {
+    if (!item || typeof item !== 'object') {
+      throw new BadRequestException(`Hidden test #${index + 1} is invalid.`);
+    }
+    const input = typeof item.input === 'string' ? item.input : '';
+    const expectedOutput = typeof item.expectedOutput === 'string' ? item.expectedOutput : '';
+    if (!expectedOutput.trim()) {
+      throw new BadRequestException(`Hidden test #${index + 1}: expected output is required.`);
+    }
+    if (input.length > 10000 || expectedOutput.length > 10000) {
+      throw new BadRequestException(`Hidden test #${index + 1}: input and expected output must be under 10,000 characters.`);
+    }
+    const key = `${input.replace(/\r\n/g, '\n').trim()}\u0000${expectedOutput.replace(/\r\n/g, '\n').trim()}`;
+    if (seen.has(key)) {
+      throw new BadRequestException(`Hidden test #${index + 1} duplicates another hidden test.`);
+    }
+    seen.add(key);
+    return { order: index, input, expectedOutput };
+  });
+}
+
+function mapLessonHiddenTests(
+  testCases?: Array<{ id: string; order: number; input: string; expectedOutput: string }>,
+) {
+  return (testCases || []).map((tc) => ({
+    id: tc.id,
+    order: tc.order,
+    input: tc.input,
+    expectedOutput: tc.expectedOutput,
+  }));
+}
+
 // Validate only builder-authored content; legacy lessons retain their existing contract.
 function validateAuthoredLessonBlocks(blocks: any[]) {
   if (!blocks.some((block) => block?.type === 'lesson-builder')) return;
@@ -177,7 +219,11 @@ export class LearningService {
       where: { slug: normalizedLevelSlug },
       include: {
         track: true,
-        lessons: { where: { status: 'published' }, orderBy: {order: 'asc'} },
+        lessons: {
+          where: { status: 'published' },
+          orderBy: { order: 'asc' },
+          include: { testCases: { select: { id: true } } },
+        },
         challenges: { where: { status: 'published' }, orderBy: {order: 'asc'} },
       },
     });
@@ -227,12 +273,40 @@ export class LearningService {
 
         const completedIds = isChallenge ? completedChallengeIds : completedLessonIds;
         const isNew = !completedIds.includes(normalizedUnitSlug) && !(isChallenge && challenge && completedIds.includes(challenge.id));
+        const hasLessonHiddenTests =
+          !isChallenge &&
+          !!lesson &&
+          Array.isArray((lesson as any).testCases) &&
+          (lesson as any).testCases.length > 0;
+        const authoredHasCodingTask =
+          authored &&
+          Array.isArray(lesson?.blocks) &&
+          lesson.blocks.some((block: any) => block?.type === 'coding-task');
+        if (isNew && hasLessonHiddenTests && (!authored || authoredHasCodingTask)) {
+          const accepted = await tx.curriculumAttempt.findFirst({
+            where: {
+              userId,
+              levelSlug: normalizedLevelSlug,
+              unitSlug: normalizedUnitSlug,
+              unitType: 'lesson',
+              verdict: 'Accepted',
+            },
+            select: { id: true },
+          });
+          if (!accepted) {
+            throw new BadRequestException('Pass the lesson hidden tests before completing this lesson.');
+          }
+        }
         if (isNew && !authored) {
-          const previousLessons = level.lessons.slice(0, isChallenge ? level.lessons.length : level.lessons.findIndex(item => item.slug === normalizedUnitSlug));
-          // Original algorithm mastery tests follow their own concept rather than every sector quiz.
-          const algorithmMastery = isChallenge && normalizedLevelSlug.startsWith('algo-') && normalizedUnitSlug.endsWith('-quiz');
-          const prerequisitesMet = algorithmMastery ? completedLessonIds.includes(assessmentSlug) : previousLessons.every(item => completedLessonIds.includes(item.slug)) && (!isChallenge || level.challenges.slice(0, level.challenges.findIndex(item => (item.slug || item.id) === normalizedUnitSlug)).every(item => completedChallengeIds.includes(item.slug || item.id) || completedChallengeIds.includes(item.id)));
-          if (!prerequisitesMet) throw new BadRequestException('Finish earlier units before completing this unit.');
+          if (isChallenge) {
+            // Original algorithm mastery tests follow their own concept rather than every sector quiz.
+            const algorithmMastery = normalizedLevelSlug.startsWith('algo-') && normalizedUnitSlug.endsWith('-quiz');
+            const prerequisitesMet = algorithmMastery
+              ? completedLessonIds.includes(assessmentSlug)
+              : level.lessons.every(item => completedLessonIds.includes(item.slug)) &&
+                level.challenges.slice(0, level.challenges.findIndex(item => (item.slug || item.id) === normalizedUnitSlug)).every(item => completedChallengeIds.includes(item.slug || item.id) || completedChallengeIds.includes(item.id));
+            if (!prerequisitesMet) throw new BadRequestException('Finish earlier units before completing this unit.');
+          }
           const correctQuiz = !isChallenge && normalizedLevelSlug.startsWith('algo-') && assessment?.answer !== undefined && quizAnswer === assessment.answer;
           if ((assessment || isChallenge) && !correctQuiz) {
             const accepted = assessment ? await tx.curriculumAttempt.findFirst({ where: { userId, levelSlug: normalizedLevelSlug, unitSlug: assessmentSlug, unitType: assessment.kind, verdict: 'Accepted' }, select: { id: true } }) : null;
@@ -730,6 +804,9 @@ export class LearningService {
         levels: {
           include: {
             lessons: {
+              include: {
+                testCases: { orderBy: { order: 'asc' } },
+              },
               orderBy: { order: 'asc' },
             },
             challenges: {
@@ -742,7 +819,16 @@ export class LearningService {
       orderBy: { order: 'asc' },
     });
 
-    return tracks;
+    return tracks.map((track) => ({
+      ...track,
+      levels: track.levels.map((level) => ({
+        ...level,
+        lessons: level.lessons.map(({ testCases, ...lesson }) => ({
+          ...lesson,
+          hiddenTests: mapLessonHiddenTests(testCases),
+        })),
+      })),
+    }));
   }
 
   /**
@@ -789,12 +875,37 @@ export class LearningService {
       dataToUpdate.blocks = currentBlocks;
     }
 
+    if (updates.hiddenTests !== undefined) {
+      const hiddenTests = normalizeLessonHiddenTests(updates.hiddenTests);
+      const updated = await this.prisma.$transaction(async (tx) => {
+        await tx.lesson.update({
+          where: { id: lesson.id },
+          data: dataToUpdate,
+        });
+        await tx.lessonTestCase.deleteMany({ where: { lessonId: lesson.id } });
+        if (hiddenTests.length > 0) {
+          await tx.lessonTestCase.createMany({
+            data: hiddenTests.map((tc) => ({ ...tc, lessonId: lesson.id })),
+          });
+        }
+        return tx.lesson.findUnique({
+          where: { id: lesson.id },
+          include: { testCases: { orderBy: { order: 'asc' } } },
+        });
+      });
+      if (!updated) throw new NotFoundException(`Lesson "${lessonId}" not found in database.`);
+      const { testCases, ...rest } = updated as any;
+      return { ...rest, hiddenTests: mapLessonHiddenTests(testCases) };
+    }
+
     const updated = await this.prisma.lesson.update({
       where: { id: lesson.id },
       data: dataToUpdate,
+      include: { testCases: { orderBy: { order: 'asc' } } },
     });
 
-    return updated;
+    const { testCases, ...rest } = updated as any;
+    return { ...rest, hiddenTests: mapLessonHiddenTests(testCases) };
   }
 
   /**
@@ -844,6 +955,8 @@ export class LearningService {
           ];
 
     validateAuthoredLessonBlocks(blocks);
+    const hiddenTests =
+      lessonData.hiddenTests !== undefined ? normalizeLessonHiddenTests(lessonData.hiddenTests) : [];
     const created = await this.prisma.lesson.create({
       data: {
         levelId: level.id,
@@ -859,10 +972,13 @@ export class LearningService {
         difficulty: (lessonData.difficulty || 'beginner').toLowerCase(),
         status: (lessonData.status || 'published').toLowerCase(),
         blocks,
+        ...(hiddenTests.length > 0 ? { testCases: { create: hiddenTests } } : {}),
       },
+      include: { testCases: { orderBy: { order: 'asc' } } },
     });
 
-    return created;
+    const { testCases, ...rest } = created as any;
+    return { ...rest, hiddenTests: mapLessonHiddenTests(testCases) };
   }
 
   /**

@@ -29,6 +29,8 @@ import {
 
   Lock,
 
+  Loader2,
+
   Play,
 
   RotateCcw,
@@ -2253,7 +2255,12 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
         } else {
           logs.push({ type: "success", text: "✓ Accepted again — XP is awarded only once per sector." });
         }
-        if (res.feedback) logs.push({ type: "info", text: res.feedback });
+        if (res.feedbackEn || res.feedbackAr) {
+          if (res.feedbackEn) logs.push({ type: "info", text: res.feedbackEn });
+          if (res.feedbackAr) logs.push({ type: "info", text: res.feedbackAr, dir: "rtl" });
+        } else if (res.feedback) {
+          logs.push({ type: "info", text: res.feedback });
+        }
         gsap.fromTo(
           ".arena-status-bar",
           { scale: 0.98, boxShadow: "0 0 40px rgba(52, 211, 153, 0.6)" },
@@ -2261,7 +2268,12 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
         );
       } else {
         logs.push({ type: "error", text: `✗ Verdict: ${res.verdict}` });
-        if (res.feedback) logs.push({ type: "warning", text: res.feedback });
+        if (res.feedbackEn || res.feedbackAr) {
+          if (res.feedbackEn) logs.push({ type: "warning", text: res.feedbackEn });
+          if (res.feedbackAr) logs.push({ type: "warning", text: res.feedbackAr, dir: "rtl" });
+        } else if (res.feedback) {
+          logs.push({ type: "warning", text: res.feedback });
+        }
         if (res.failedScenario && res.failedScenario !== "None") {
           logs.push({ type: "info", text: `Failed on: ${res.failedScenario}` });
         }
@@ -2894,7 +2906,7 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                 terminalLogs.map((log, index) => (
                   <div key={index} className={`terminal-line log-${log.type}`} style={{ whiteSpace: "pre-wrap" }}>
                     <span className="terminal-line-no">{String(index + 1).padStart(2, "0")}</span>
-                    <span>{log.text}</span>
+                    <span dir={log.dir || "ltr"}>{log.text}</span>
                   </div>
                 ))
               )}
@@ -2941,20 +2953,27 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                 type="button"
                 disabled={isRunning || !(isStudent || isAdmin) || !activeChapter || !code.trim()}
                 onClick={() => handleExecute(false)}
-                className="test-button"
+                className="cl-btn-run"
               >
-                <Play size={14} />
-                {busy === "run" ? "Running…" : "Run Tests"}
+                {busy === "run" ? (
+                  <Loader2 size={15} className="cl-btn-spin" />
+                ) : (
+                  <Play size={15} fill="currentColor" />
+                )}
+                {busy === "run" ? "Running..." : "Run"}
               </button>
               <button
                 type="button"
                 disabled={isRunning || !canSubmit || !activeChapter || !code.trim()}
                 onClick={() => handleExecute(true)}
-                className={`submit-button run-pulse ${isChapterCompleted ? "is-complete" : ""}`}
+                className="cl-btn-submit"
               >
-                {busy === "submit" ? <Cpu className="spin-icon" size={15} /> : isChapterCompleted ? <Crown size={15} /> : <Send size={15} />}
-                <span>{busy === "submit" ? "Judging…" : isChapterCompleted ? "Re-Submit" : "Submit & Unlock"}</span>
-                <i />
+                {busy === "submit" ? (
+                  <Loader2 size={15} className="cl-btn-spin" />
+                ) : (
+                  <CheckCircle2 size={15} />
+                )}
+                <span>{busy === "submit" ? "Submitting..." : "Submit"}</span>
               </button>
             </div>
           </div>

@@ -99,6 +99,33 @@ export function adaptAuthoredCourseLesson(lesson, courseId) {
   return { ...lesson, mission };
 }
 
+export const MAX_LESSON_HIDDEN_TESTS = 30;
+
+export function validateLessonHiddenTests(hiddenTests) {
+  if (!Array.isArray(hiddenTests)) return "Hidden tests must be a list.";
+  if (hiddenTests.length > MAX_LESSON_HIDDEN_TESTS) {
+    return `Maximum ${MAX_LESSON_HIDDEN_TESTS} hidden tests per lesson.`;
+  }
+  const seen = new Set();
+  for (const [index, test] of hiddenTests.entries()) {
+    if (!test || typeof test !== "object") return `Hidden test #${index + 1} is invalid.`;
+    const input = typeof test.input === "string" ? test.input : "";
+    const expectedOutput = typeof test.expectedOutput === "string" ? test.expectedOutput : "";
+    if (!expectedOutput.trim()) {
+      return `Hidden test #${index + 1}: expected output is required.`;
+    }
+    if (input.length > 10000 || expectedOutput.length > 10000) {
+      return `Hidden test #${index + 1}: input and expected output must be under 10,000 characters.`;
+    }
+    const key = `${input.replace(/\r\n/g, "\n").trim()}\u0000${expectedOutput.replace(/\r\n/g, "\n").trim()}`;
+    if (seen.has(key)) {
+      return `Hidden test #${index + 1} duplicates another hidden test.`;
+    }
+    seen.add(key);
+  }
+  return "";
+}
+
 export function validateAuthoredBlocks(blocks) {
   if (!Array.isArray(blocks) || !blocks.length) return "Add at least one content block.";
   if (blocks.length > 50) return "A lesson can contain up to 50 blocks.";

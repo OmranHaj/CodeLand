@@ -21,6 +21,7 @@ def main():
             print(json.dumps({
                 "verdict": "Compilation Error",
                 "failed_scenario": "Empty input provided",
+                "feedback_en": "No code or problem description was submitted.",
                 "feedback_ar": "لم يتم إرسال أي كود أو نص للمسألة."
             }, ensure_ascii=False))
             return
@@ -37,6 +38,7 @@ def main():
             "judge_error": True,
             "verdict": "Run Time Error",
             "failed_scenario": str(e),
+            "feedback_en": f"An error occurred while analyzing your code: {str(e)}",
             "feedback_ar": f"حدث خطأ أثناء فحص الكود: {str(e)}"
         }
         print("__AI_JUDGE_RESULT__" + json.dumps(error_result, ensure_ascii=False))

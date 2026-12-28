@@ -83,7 +83,7 @@ function HiddenTestEditor({problem, onChange}) {
   }
   if (problem.status !== "DRAFT") return <p>Unpublish this problem before editing tests.</p>;
   return <form onSubmit={save} style={{display:"grid",gap:8,marginTop:12}}>
-    <p>At least 3 distinct non-public cases are required before publishing. Verify expected outputs with your reference solution.</p>
+    <p>Hidden tests are optional. Verify expected outputs with your reference solution.</p>
     <label>Input<textarea rows={3} value={input} onChange={event=>setInput(event.target.value)} style={{width:"100%"}} /></label>
     <label>Expected output<textarea rows={3} value={output} onChange={event=>setOutput(event.target.value)} style={{width:"100%"}} /></label>
     <button className="admin-btn" type="submit" disabled={busy}>{busy ? "Saving…" : "Add hidden test"}</button>

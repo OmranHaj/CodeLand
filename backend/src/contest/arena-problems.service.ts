@@ -348,7 +348,6 @@ export class ArenaProblemsService {
   async setStatus(adminId: string, id: string, status: ArenaProblemStatus) {
     await this.findProblemOrThrow(id);
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (status === ArenaProblemStatus.PUBLISHED && await tx.arenaTestCase.count({where: {problemId:id}}) < 3) throw new BadRequestException('Add at least 3 distinct hidden tests before publishing.');
       const row = await tx.arenaProblem.update({
         where: { id },
         data: {
@@ -537,13 +536,12 @@ export class ArenaProblemsService {
     });
     const run = await this.executeSuite(problem, dto, hiddenTests);
     let verdict: ArenaVerdict = run.verdict;
-    let feedback = run.feedback;
+    let feedbackEn = run.feedbackEn;
+    let feedbackAr = run.feedbackAr;
     let failedScenario: string | null = run.failedScenario;
 
-    // With hidden tests the executor's verdict is final (no AI call, so the
-    // submission is faster and never depends on Gemini). Without them, the AI
-    // judge reviews accepted code for edge cases; if it is down the real
-    // execution verdict stands, unless ARENA_REQUIRE_AI_JUDGE=true (-> 503).
+    // With hidden tests the executor's verdict is final (AI only writes bilingual
+    // feedback). Without hidden tests, AI reviews accepted code for edge cases.
     let aiReviewed = false;
     if (verdict === 'Accepted' && hiddenTests.length === 0) {
       const ai = await this.judge.evaluateAiSubmission({
@@ -556,14 +554,48 @@ export class ArenaProblemsService {
             'Your code passed all examples, but the AI judge is unavailable right now. The submission was not counted — please try again shortly.',
           );
         }
-        feedback = 'All examples passed on the real judge. (AI edge-case review is unavailable right now.)';
+        feedbackEn = 'All examples passed on the real judge. (AI feedback is unavailable right now.)';
+        feedbackAr = 'اجتاز الكود جميع الأمثلة على المحكم الفعلي. (ملاحظات الذكاء الاصطناعي غير متاحة حالياً.)';
       } else {
         aiReviewed = true;
         verdict = ai.verdict === 'Accepted' ? 'Accepted' : this.normalizeVerdict(ai.verdict);
-        feedback = ai.feedback_ar || feedback;
+        if (ai.feedback_en?.trim()) feedbackEn = ai.feedback_en.trim();
+        if (ai.feedback_ar?.trim()) feedbackAr = ai.feedback_ar.trim();
         failedScenario = ai.verdict === 'Accepted' ? null : ai.failed_scenario || null;
       }
+    } else {
+      try {
+        const failedPublic = run.exampleResults.find((ex) => !ex.passed);
+        const publicDetail = failedPublic
+          ? `\nFailed public example ${failedPublic.index + 1}: ` +
+            (failedPublic.error
+              ? `error=${String(failedPublic.error).slice(0, 1000)}`
+              : `expected=${JSON.stringify(failedPublic.expectedOutput).slice(0, 300)}, actual=${JSON.stringify(failedPublic.actualOutput).slice(0, 300)}`)
+          : '';
+        const hiddenSummary = hiddenTests.length
+          ? `\nHidden tests passed: ${run.hiddenTests.passed}/${run.hiddenTests.total}` +
+            (run.hiddenTests.failedTest ? ` (failed on hidden test ${run.hiddenTests.failedTest})` : '')
+          : '';
+        const ai = await this.judge.evaluateAiSubmission({
+          problemText:
+            `${this.buildProblemText(problem, false)}\n\n` +
+            `AUTHORITATIVE JUDGE VERDICT: ${verdict}\n` +
+            `Language: ${language}\n` +
+            `Examples passed: ${run.exampleResults.filter((ex) => ex.passed).length}/${run.exampleResults.length}` +
+            `${hiddenSummary}${publicDetail}\n` +
+            `Explain in both English (feedback_en) and Arabic (feedback_ar) how well the student's code matches the problem requirements and why it received this verdict. Do not override the verdict or invent hidden test inputs.`,
+          studentCode: dto.code,
+        });
+        if (!ai.judge_error) {
+          aiReviewed = true;
+          if (ai.feedback_en?.trim()) feedbackEn = ai.feedback_en.trim();
+          if (ai.feedback_ar?.trim()) feedbackAr = ai.feedback_ar.trim();
+        }
+      } catch {
+        // Executor verdict and bilingual fallback feedback remain authoritative if AI is offline.
+      }
     }
+    const feedback = [feedbackEn, feedbackAr].filter(Boolean).join('\n');
 
     const accepted = verdict === 'Accepted';
     const result = await this.prisma.$transaction(async (tx) => {
@@ -629,6 +661,8 @@ export class ArenaProblemsService {
     return {
       verdict,
       feedback,
+      feedbackEn,
+      feedbackAr,
       failedScenario,
       aiReviewed,
       exampleResults: run.exampleResults,
@@ -653,10 +687,15 @@ export class ArenaProblemsService {
     });
     const run = await this.executeSuite(problem, dto, hiddenTests);
     const accepted = run.verdict === 'Accepted';
-    const feedback =
+    const feedbackEn =
       accepted && hiddenTests.length === 0
         ? 'All examples passed. (Admin preview: the AI edge-case review is skipped, so no Gemini credits are used.)'
-        : run.feedback;
+        : run.feedbackEn;
+    const feedbackAr =
+      accepted && hiddenTests.length === 0
+        ? 'اجتاز الكود جميع الأمثلة. (معاينة الأدمن: تم تخطي مراجعة الذكاء الاصطناعي.)'
+        : run.feedbackAr;
+    const feedback = [feedbackEn, feedbackAr].filter(Boolean).join('\n');
     const solvedPreview = accepted
       ? ({ hintUsed: false, hintUsedAt: null, solved: true, solvedAt: new Date(), earnedXp: 0, submissionCount: 1, lastVerdict: run.verdict } as ArenaProblemAttempt)
       : null;
@@ -664,6 +703,8 @@ export class ArenaProblemsService {
     return {
       verdict: run.verdict,
       feedback,
+      feedbackEn,
+      feedbackAr,
       failedScenario: run.failedScenario,
       aiReviewed: false,
       exampleResults: run.exampleResults,
@@ -903,9 +944,12 @@ export class ArenaProblemsService {
     const hiddenPassed = results.filter((r, i) => r?.passed && cases[i].hidden).length;
     let verdict: ArenaVerdict = 'Accepted';
     let failedScenario: string | null = null;
-    let feedback = hiddenTests.length
+    let feedbackEn = hiddenTests.length
       ? `Passed all ${examples.length} examples and ${hiddenTests.length} hidden tests.`
       : 'All examples passed.';
+    let feedbackAr = hiddenTests.length
+      ? `نجح الكود في جميع الأمثلة (${examples.length}) والاختبارات المخفية (${hiddenTests.length}).`
+      : 'نجح الكود في جميع الأمثلة.';
 
     if (failIdx !== -1) {
       const c = cases[failIdx];
@@ -919,8 +963,9 @@ export class ArenaProblemsService {
               ? 'Time Limit Exceeded'
               : 'Wrong Answer';
       const where = c.hidden ? `hidden test ${c.index + 1}` : `example ${c.index + 1}`;
+      const whereAr = c.hidden ? `الاختبار المخفي ${c.index + 1}` : `المثال ${c.index + 1}`;
       failedScenario = c.hidden ? `Hidden test ${c.index + 1}` : `Example ${c.index + 1}`;
-      feedback =
+      feedbackEn =
         verdict === 'Compilation Error'
           ? 'Your code does not compile.'
           : c.hidden
@@ -928,11 +973,21 @@ export class ArenaProblemsService {
             : verdict === 'Wrong Answer'
               ? `Your output differs from the expected output on ${where}.`
               : `${verdict} on ${where}.`;
+      feedbackAr =
+        verdict === 'Compilation Error'
+          ? 'الكود يحتوي على خطأ في الترجمة (Compilation Error).'
+          : c.hidden
+            ? `نجح الكود في الأمثلة لكنه حصل على ${verdict} في ${whereAr}. راجع الحالات الحدية وحدود المدخلات.`
+            : verdict === 'Wrong Answer'
+              ? `مخرج الكود يختلف عن المخرج المتوقع في ${whereAr}.`
+              : `حدث ${verdict} في ${whereAr}.`;
     }
 
     return {
       verdict,
-      feedback,
+      feedback: [feedbackEn, feedbackAr].filter(Boolean).join('\n'),
+      feedbackEn,
+      feedbackAr,
       failedScenario,
       exampleResults,
       // Counts only: hidden inputs/outputs never leave the server.

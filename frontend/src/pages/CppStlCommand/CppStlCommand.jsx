@@ -27,6 +27,7 @@ import {
 import LessonRobot from "../../components/Learning/LessonRobot";
 import CppLessonAnimation from "../../components/Learning/CppLessonAnimation";
 import LessonExplanationPanel from "../../components/Learning/LessonExplanationPanel";
+import Editor from "@monaco-editor/react";
 import AiVerdictCard from "../../components/Learning/AiVerdictCard";
 
 import cppStlCommandContent from "../../data/cppStlCommandContent";
@@ -305,9 +306,12 @@ function CppStlCommand() {
   };
 
   const isUnlocked = (index) => {
-    if (index === 0) {
+    const lessonCount = content?.lessons?.length || 0;
+
+    if (index < lessonCount) {
       return true;
     }
+
     return units.slice(0, index).every((unit) => isCompleted(unit));
   };
 
@@ -1135,312 +1139,93 @@ function CppStlCommand() {
         {/* COMMAND TERMINAL */}
 
         <section
-          className={`${styles.chamber} ${
+          className={`cl-pg-chamber ${styles.chamber} ${
             feedbackEffect?.type === "success" ? styles.chamberSuccess : ""
           } ${feedbackEffect?.type === "error" ? styles.chamberError : ""}`}
         >
-          <div className={styles.chamberHeader}>
-            <div>
-              <span>COMMAND TERMINAL</span>
-
-              <strong>C++17 STL Runtime</strong>
-            </div>
-
-            <div
-              className={
-                runnerAvailable ? styles.runnerOnline : styles.runnerOffline
-              }
-            >
-              <i />
-
-              {runnerAvailable ? "Compiler Online" : "Compiler Offline"}
-            </div>
-
-            <button
-              type="button"
-              className={styles.resetButton}
-              onClick={handleResetCode}
-            >
-              <RotateCcw size={13} />
-              Reset
-            </button>
-          </div>
-
-          <div className={styles.tabs}>
-            <button
-              type="button"
-              className={labTab === "code" ? styles.tabActive : ""}
-              onClick={() => setLabTab("code")}
-            >
-              <Code2 size={13} />
-              main.cpp
-            </button>
-
-            <button
-              type="button"
-              className={labTab === "console" ? styles.tabActive : ""}
-              onClick={() => setLabTab("console")}
-            >
-              <Terminal size={13} />
-              Compiler
-            </button>
-          </div>
-
-          <div className={styles.chamberBody}>
-            {labTab === "code" && (
-              <div className={styles.editor}>
-                <div className={styles.lineRail}>
-                  {Array.from({
-                    length: lineCount,
-                  }).map((_, index) => (
-                    <span key={index}>{index + 1}</span>
-                  ))}
-                </div>
-
-                <textarea
-                  value={editorCode}
-                  onChange={handleCodeChange}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  aria-label="C++ code editor"
-                />
+          <div className="cl-pg-card">
+            <div className="cl-pg-header">
+              <div className="cl-pg-tag">
+                <Terminal size={15} />
+                <span>Write & Test Your C++ Code (C++ Playground)</span>
               </div>
-            )}
-
-            {labTab === "console" && (
-              <div className={styles.console}>
-                <div className={styles.consoleTop}>
-                  <Terminal size={13} />
-                  COMPILER OUTPUT
-                </div>
-
-                <div className={styles.consoleOutput}>
-                  {!consoleLines.length ? (
-                    <div className={styles.consoleEmpty}>
-                      <span>&gt;</span>
-                      Send your source code to the compiler.
-                    </div>
-                  ) : (
-                    consoleLines.map((line, index) => (
-                      <div
-                        key={`${line.type}-${index}`}
-                        className={`${styles.consoleLine} ${
-                          line.type === "error" ? styles.consoleError : ""
-                        } ${
-                          line.type === "system" ? styles.consoleSystem : ""
-                        } ${line.type === "muted" ? styles.consoleMuted : ""}`}
-                      >
-                        <span>&gt;</span>
-
-                        <code>{line.text}</code>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {result && (
-            <div
-              className={`${styles.result} ${
-                result.type === "success"
-                  ? styles.resultSuccess
-                  : result.type === "waiting"
-                    ? styles.resultOffline
-                    : result.type === "offline"
-                      ? styles.resultOffline
-                      : styles.resultError
-              }`}
-            >
-              {result.type === "success" ? (
-                <CheckCircle2 size={16} />
-              ) : result.type === "waiting" ? (
-                <Terminal size={16} />
-              ) : result.type === "offline" ? (
-                <Terminal size={16} />
-              ) : (
-                <XCircle size={16} />
-              )}
-
-              <div>
-                <strong>
-                  {result.type === "success"
-                    ? "Execution finished"
-                    : result.type === "waiting"
-                      ? "Waiting for input (cin >>)"
-                      : result.type === "offline"
-                        ? "Compiler not connected"
-                        : "Execution failed"}
-                </strong>
-
-                <span>{result.message}</span>
-              </div>
-            </div>
-          )}
-
-          {waitingForInput && (
-            <div style={{
-              padding: "12px 16px",
-              background: "rgba(14, 165, 233, 0.12)",
-              borderTop: "1px solid rgba(56, 189, 248, 0.4)",
-              display: "flex",
-              flexDirection: "column",
-              gap: "8px",
-            }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ fontSize: "11px", fontWeight: 800, color: "#38bdf8", display: "flex", alignItems: "center", gap: "6px", textTransform: "uppercase", letterSpacing: "0.8px" }}>
-                  <Terminal size={13} />
-                  Program is waiting for input (cin &gt;&gt;)
+              <div className="cl-pg-head-right">
+                <span className={`cl-pg-status ${runnerAvailable ? "" : "is-offline"}`}>
+                  <i />
+                  {runnerAvailable ? "ONLINE JUDGE" : "OFFLINE"}
                 </span>
-                <span style={{ fontSize: "11px", color: "#94a3b8" }}>Standard Input</span>
-              </div>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <input
-                  type="text"
-                  autoFocus
-                  value={customInput}
-                  onChange={(e) => setCustomInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      handleRunCode(customInput);
-                    }
-                  }}
-                  placeholder="Enter input value(s) for cin (e.g. 25)..."
-                  style={{
-                    flex: 1,
-                    padding: "8px 12px",
-                    background: "#020617",
-                    border: "1px solid rgba(56, 189, 248, 0.45)",
-                    borderRadius: "8px",
-                    color: "#38bdf8",
-                    fontFamily: "monospace",
-                    fontSize: "12px",
-                    outline: "none",
-                  }}
-                />
                 <button
                   type="button"
-                  onClick={() => handleRunCode(customInput)}
-                  style={{
-                    padding: "0 14px",
-                    height: "36px",
-                    background: "linear-gradient(135deg, #0284c7, #38bdf8)",
-                    border: 0,
-                    borderRadius: "8px",
-                    color: "#fff",
-                    fontSize: "11px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    whiteSpace: "nowrap",
-                  }}
+                  className="cl-pg-reset"
+                  onClick={handleResetCode}
                 >
-                  <Play size={12} fill="currentColor" />
-                  Send & Run
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRunCode("")}
-                  style={{
-                    padding: "0 10px",
-                    height: "36px",
-                    background: "rgba(255, 255, 255, 0.05)",
-                    border: "1px solid rgba(255, 255, 255, 0.1)",
-                    borderRadius: "8px",
-                    color: "#94a3b8",
-                    fontSize: "11px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Run empty
+                  <RotateCcw size={13} />
+                  Reset
                 </button>
               </div>
             </div>
-          )}
 
-          {needsInput && !waitingForInput && (
-            <div style={{
-              padding: "10px 16px",
-              background: "rgba(14, 165, 233, 0.08)",
-              borderTop: "1px solid rgba(14, 165, 233, 0.25)",
-              display: "flex",
-              flexDirection: "column",
-              gap: "6px",
-            }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ fontSize: "11px", fontWeight: 800, color: "#38bdf8", display: "flex", alignItems: "center", gap: "6px", textTransform: "uppercase", letterSpacing: "0.8px" }}>
-                  <Terminal size={12} />
-                  Program Input (cin &gt;&gt;) Detected
-                </span>
-                <span style={{ fontSize: "11px", color: "#94a3b8" }}>Value passed to cin</span>
-              </div>
-              <input
-                type="text"
-                value={customInput}
-                onChange={(e) => setCustomInput(e.target.value)}
-                placeholder="Enter value(s) for cin (e.g. 25)..."
-                style={{
-                  width: "100%",
-                  padding: "8px 12px",
-                  background: "#020617",
-                  border: "1px solid rgba(56, 189, 248, 0.35)",
-                  borderRadius: "8px",
-                  color: "#38bdf8",
-                  fontFamily: "monospace",
-                  fontSize: "12px",
-                  outline: "none",
-                  boxSizing: "border-box",
+            <div className="cl-pg-editor">
+              <Editor
+                height="260px"
+                language="cpp"
+                theme="vs-dark"
+                value={editorCode}
+                onChange={(val) => handleCodeChange({ target: { value: val || "" } })}
+                options={{
+                  minimap: { enabled: false },
+                  fontSize: 13,
+                  fontFamily: "'Fira Code', monospace",
+                  scrollBeyondLastLine: false,
+                  tabSize: 2,
+                  automaticLayout: true,
+                  lineNumbersMinChars: 3,
+                  padding: { top: 8, bottom: 8 },
                 }}
               />
             </div>
-          )}
 
-          <AiVerdictCard verdict={aiVerdict} onClose={() => setAiVerdict(null)} />
-
-          <div className={styles.chamberFooter}>
-            <div>
-              <span>SIGNAL REWARD</span>
-
-              <strong>{activeUnit?.data?.xp || 0} XP</strong>
+            <div className="cl-pg-input-wrap">
+              <div className={`cl-pg-input-label ${needsInput || waitingForInput ? "is-detected" : ""}`}>
+                <Terminal size={12} />
+                <span>
+                  {needsInput || waitingForInput
+                    ? "Program Input (cin >>) Detected - stdin"
+                    : "Custom Input (stdin)"}
+                </span>
+              </div>
+              <textarea
+                className="cl-pg-input-area"
+                value={customInput}
+                autoFocus={waitingForInput}
+                onChange={(e) => setCustomInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && waitingForInput) {
+                    e.preventDefault();
+                    handleRunCode(customInput);
+                  }
+                }}
+                placeholder="Enter custom input / stdin for cin (e.g. 25)..."
+                spellCheck={false}
+              />
             </div>
 
-            <div className={styles.footerActions}>
-              {activeUnitIndex > 0 && (
-                <button
-                  type="button"
-                  className={styles.continueButton}
-                  style={{
-                    background: "rgba(255, 255, 255, 0.06)",
-                    border: "1px solid rgba(255, 255, 255, 0.12)",
-                    color: "#cbd5e1",
-                  }}
-                  onClick={() => setActiveUnitId(units[activeUnitIndex - 1].id)}
-                >
-                  <ArrowLeft size={14} />
-                  Previous
-                </button>
-              )}
-
+            <div className="cl-pg-actions">
               <button
                 type="button"
-                className={styles.runButton}
+                className="cl-btn-run"
+                style={{ flex: 1 }}
                 disabled={running || submitting}
                 onClick={() => handleRunCode()}
               >
                 {running ? (
                   <>
-                    <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+                    <Loader2 size={15} className="cl-btn-spin" />
                     Running...
                   </>
                 ) : (
                   <>
-                    <Play size={14} fill="currentColor" />
+                    <Play size={15} fill="currentColor" />
                     Run
                   </>
                 )}
@@ -1448,51 +1233,137 @@ function CppStlCommand() {
 
               <button
                 type="button"
-                className={styles.runButton}
-                style={{
-                  background: "linear-gradient(135deg, #10b981, #059669)",
-                  color: "#ffffff",
-                  border: 0,
-                  fontWeight: 800,
-                  boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
-                }}
-                disabled={running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
+                className="cl-btn-submit"
+                style={{ flex: 1 }}
+                disabled={!activeUnit || running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
                 onClick={handleSubmitCode}
               >
                 {submitting ? (
                   <>
-                    <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+                    <Loader2 size={15} className="cl-btn-spin" />
                     Submitting...
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 size={14} />
+                    <CheckCircle2 size={15} />
                     Submit
                   </>
                 )}
               </button>
+            </div>
 
-              {activeUnitIndex < units.length - 1 && (
-                <button
-                  type="button"
-                  className={styles.continueButton}
-                  disabled={!isUnlocked(activeUnitIndex + 1)}
-                  style={
-                    !isUnlocked(activeUnitIndex + 1)
-                      ? { opacity: 0.45, cursor: "not-allowed", filter: "grayscale(0.6)" }
-                      : {}
-                  }
-                  onClick={() => {
-                    if (isUnlocked(activeUnitIndex + 1)) {
-                      setActiveUnitId(units[activeUnitIndex + 1].id);
+            <AiVerdictCard verdict={aiVerdict} onClose={() => setAiVerdict(null)} />
+
+            {(result || consoleLines.length > 0) && (
+              <div
+                className={`cl-pg-console ${
+                  result?.type === "success"
+                    ? "is-success"
+                    : result?.type === "waiting"
+                      ? "is-waiting"
+                      : "is-error"
+                }`}
+              >
+                <div className="cl-pg-console-head">
+                  <span
+                    className={`cl-pg-badge ${
+                      result?.type === "success"
+                        ? "is-success"
+                        : result?.type === "waiting"
+                          ? "is-waiting"
+                          : "is-error"
+                    }`}
+                  >
+                    {result?.type === "success"
+                      ? "SUCCESS"
+                      : result?.type === "waiting"
+                        ? "WAITING FOR INPUT"
+                        : result?.type === "offline"
+                          ? "OFFLINE"
+                          : "ERROR"}
+                  </span>
+                  {result?.message && (
+                    <span className="cl-pg-console-msg">{result.message}</span>
+                  )}
+                </div>
+                {consoleLines.length > 0 && (
+                  <pre
+                    className={`cl-pg-output-pre ${
+                      result?.type && result.type !== "success" && result.type !== "waiting"
+                        ? "is-error"
+                        : ""
+                    }`}
+                  >
+                    {consoleLines.map((line) => line.text).join("\n")}
+                  </pre>
+                )}
+                {waitingForInput && (
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className="cl-pg-reset"
+                      onClick={() => handleRunCode(customInput)}
+                    >
+                      <Play size={12} fill="currentColor" />
+                      Send & Run
+                    </button>
+                    <button
+                      type="button"
+                      className="cl-pg-reset"
+                      onClick={() => handleRunCode("")}
+                    >
+                      Run empty
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="cl-pg-footer">
+              <div className="cl-pg-reward">
+                <span>SIGNAL REWARD</span>
+                <strong>{activeUnit?.data?.xp || 0} XP</strong>
+              </div>
+
+              <div className="cl-pg-nav">
+                {activeUnitIndex > 0 && (
+                  <button
+                    type="button"
+                    className={styles.continueButton}
+                    style={{
+                      background: "rgba(255, 255, 255, 0.06)",
+                      border: "1px solid rgba(255, 255, 255, 0.12)",
+                      color: "#cbd5e1",
+                    }}
+                    onClick={() => setActiveUnitId(units[activeUnitIndex - 1].id)}
+                  >
+                    <ArrowLeft size={14} />
+                    Previous
+                  </button>
+                )}
+
+                {activeUnitIndex < units.length - 1 && (
+                  <button
+                    type="button"
+                    className={styles.continueButton}
+                    disabled={!isUnlocked(activeUnitIndex + 1)}
+                    style={
+                      !isUnlocked(activeUnitIndex + 1)
+                        ? { opacity: 0.45, cursor: "not-allowed", filter: "grayscale(0.6)" }
+                        : {}
                     }
-                  }}
-                >
-                  {!isUnlocked(activeUnitIndex + 1) && <LockKeyhole size={13} style={{ marginRight: 4 }} />}
-                  Next
-                  <ChevronRight size={14} />
-                </button>
-              )}
+                    onClick={() => {
+                      if (isUnlocked(activeUnitIndex + 1)) {
+                        setActiveUnitId(units[activeUnitIndex + 1].id);
+                      }
+                    }}
+                  >
+                    {!isUnlocked(activeUnitIndex + 1) && <LockKeyhole size={13} style={{ marginRight: 4 }} />}
+                    Next
+                    <ChevronRight size={14} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </section>

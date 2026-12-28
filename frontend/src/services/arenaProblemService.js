@@ -32,6 +32,27 @@ export function xpAfterHint(problemXp) {
   return Math.round(problemXp * (1 - HINT_PENALTY_RATE) * 100) / 100;
 }
 
+const LETTER_WORD_RE = /\p{L}{2,}/gu;
+const LETTER_RE = /\p{L}/gu;
+
+/**
+ * Fast client-side pre-check mirroring the backend DTO before calling the AI
+ * validator in LangGraph. Returns an error message or empty string when OK.
+ */
+export function validateContestDescription(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length < 10) {
+    return "Please write at least 10 characters.\nيرجى كتابة 10 أحرف على الأقل.";
+  }
+  const words = (trimmed.match(LETTER_WORD_RE) || []).map((w) => w.toLowerCase());
+  const letters = (trimmed.match(LETTER_RE) || []).map((ch) => ch.toLowerCase());
+  if (words.length < 2 || new Set(words).size < 2 || new Set(letters).size < 4) {
+    return "Please write a clear story or theme with at least two different words (not just numbers, symbols, or repeated characters).\nيرجى كتابة قصة أو فكرة واضحة بكلمتين مختلفتين على الأقل (وليس أرقاماً أو رموزاً أو تكرار أحرف).";
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------------------
 // ADMIN
 // ---------------------------------------------------------------------------

@@ -417,7 +417,9 @@ function ReactNexus() {
   };
 
   const isUnlocked = (unitIndex) => {
-    if (unitIndex === 0) {
+    const lessonCount = content?.lessons?.length || 0;
+
+    if (unitIndex < lessonCount) {
       return true;
     }
 
@@ -1509,11 +1511,11 @@ function ReactNexus() {
             <div className={styles.footerActions}>
               <button
                 type="button"
-                className={styles.runButton}
+                className="cl-btn-run"
                 disabled={running || submitting}
                 onClick={handleRunCode}
               >
-                {running ? <Loader2 size={15} className={styles.spin} /> : <Play size={15} fill="currentColor" />}
+                {running ? <Loader2 size={15} className="cl-btn-spin" /> : <Play size={15} fill="currentColor" />}
 
                 {running ? "Running..." : "Run"}
               </button>
@@ -1530,11 +1532,11 @@ function ReactNexus() {
               ) : (
                 <button
                   type="button"
-                  className={styles.submitButton}
-                  disabled={running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
+                  className="cl-btn-submit"
+                  disabled={!activeUnit || running || submitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
                   onClick={handleSubmitCode}
                 >
-                  {submitting ? <Loader2 size={15} className={styles.spin} /> : <CheckCircle2 size={15} />}
+                  {submitting ? <Loader2 size={15} className="cl-btn-spin" /> : <CheckCircle2 size={15} />}
 
                   {submitting ? "Submitting..." : "Submit"}
                 </button>

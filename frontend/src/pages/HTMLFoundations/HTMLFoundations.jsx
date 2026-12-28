@@ -1,4 +1,4 @@
-import { submitWithAiJudge } from "../../services/judgeService";
+import { formatAiFeedback, submitWithAiJudge } from "../../services/judgeService";
 import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
 import { adaptAuthoredCourseLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useState } from "react";
@@ -15,6 +15,7 @@ import {
   Eye,
   Lightbulb,
   LockKeyhole,
+  Loader2,
   Play,
   RotateCcw,
   Sparkles,
@@ -803,7 +804,7 @@ function HTMLFoundations() {
           if (!saved?.success) throw new Error("Unable to save lesson progress.");
           completeUnit(activeUnit, true);
         }
-        setResult({ passed, message: response.feedback_ar || response.verdict });
+        setResult({ passed, message: formatAiFeedback(response) });
         triggerRobotReaction(passed ? "happy" : "sad");
       } catch (error) {
         setResult({ passed: false, message: error.message || "Unable to submit code." });
@@ -817,7 +818,8 @@ function HTMLFoundations() {
       try {
         if (needsAssessment) {
           const grade = await submitWithAiJudge({ problemText: activeUnit.data.title, studentCode: editorCode, lessonId: activeUnit.id, levelId: LEVEL_ID });
-          if (grade.verdict !== "Accepted") throw new Error(grade.feedback_ar || grade.verdict || "Assessment failed.");
+          if (grade.verdict !== "Accepted") throw new Error(formatAiFeedback(grade) || "Assessment failed.");
+          setResult((prev) => ({ ...(prev || {}), passed: true, message: formatAiFeedback(grade) || prev?.message || "Accepted" }));
         }
         const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.data.xp, activeUnit.kind);
         if (!saved?.success) throw new Error("Unable to save verified progress. Please retry.");
@@ -1531,7 +1533,7 @@ function HTMLFoundations() {
                   {result.passed ? "Mission complete!" : "Almost there"}
                 </strong>
 
-                <span>{result.message}</span>
+                <span style={{ whiteSpace: "pre-line" }}>{result.message}</span>
               </div>
             </div>
           )}
@@ -1565,26 +1567,42 @@ function HTMLFoundations() {
               <strong>{activeUnit.data.xp} XP</strong>
             </div>
 
-            {result?.passed ? (
+            <div style={{ display: "flex", flexDirection: "row", gap: "10px", alignItems: "center" }}>
               <button
                 type="button"
-                className={styles.continueButton}
-                onClick={handleContinue}
+                className="cl-btn-run"
+                onClick={() => setLabTab("preview")}
+                title="Run HTML preview"
               >
-                Continue
-                <ChevronRight size={17} />
+                <Play size={15} fill="currentColor" />
+                Run
               </button>
-            ) : (
-              <button
-                type="button"
-                className={styles.checkButton}
-                onClick={handleCheckAnswer}
-                disabled={authoredSubmitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
-              >
-                <Check size={17} />
-                {isAuthoredLesson(activeUnit.data) ? (authoredSubmitting ? "Submitting…" : "Submit") : "Check Answer"}
-              </button>
-            )}
+
+              {result?.passed ? (
+                <button
+                  type="button"
+                  className={styles.continueButton}
+                  onClick={handleContinue}
+                >
+                  Continue
+                  <ChevronRight size={17} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="cl-btn-submit"
+                  onClick={handleCheckAnswer}
+                  disabled={authoredSubmitting || (isAuthoredLesson(activeUnit.data) && !getAuthoredCodingTask(activeUnit.data))}
+                >
+                  {isAuthoredLesson(activeUnit.data) && authoredSubmitting ? (
+                    <Loader2 size={15} className="cl-btn-spin" />
+                  ) : (
+                    <CheckCircle2 size={15} />
+                  )}
+                  {isAuthoredLesson(activeUnit.data) && authoredSubmitting ? "Submitting..." : "Submit"}
+                </button>
+              )}
+            </div>
           </footer>
         </section>
       </div>

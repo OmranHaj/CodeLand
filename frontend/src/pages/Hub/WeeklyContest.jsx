@@ -1678,10 +1678,9 @@ export default function WeeklyContest() {
                       <span>Enter the Algorithmic Battleground</span>
                     </h1>
 
-                    <p className="wc-intro stagger-in">
-                      {contest?.story ||
-                        "The weekly arena where CodeLand contenders breach six algorithmic sectors, climb the live standings, and fight for Gold, Silver, and Bronze distinction."}
-                    </p>
+                    {stage === "live" && contest?.story && (
+                      <p className="wc-intro stagger-in">{contest.story}</p>
+                    )}
 
                     {countdownTarget ? (
                       <>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeAuthoredLessons, buildVisualizationDocument, validateAuthoredBlocks, isAuthoredLesson, getAuthoredCodingTask, getAuthoredTaskLanguage, buildAuthoredProblemText, adaptAuthoredAlgorithmLesson, adaptAuthoredCourseLesson } from "../src/services/authoredLesson.js";
+import { mergeAuthoredLessons, buildVisualizationDocument, validateAuthoredBlocks, validateLessonHiddenTests, isAuthoredLesson, getAuthoredCodingTask, getAuthoredTaskLanguage, buildAuthoredProblemText, adaptAuthoredAlgorithmLesson, adaptAuthoredCourseLesson } from "../src/services/authoredLesson.js";
 
 const builder = (slug, order, status = "published") => ({ id: "uuid-" + slug, slug, order, status, blocks: [{ type: "lesson-builder", version: 1 }] });
 
@@ -86,4 +86,15 @@ test("native course adapters supply the real editors without mutating saved bloc
   assert.equal(interactive.starterHtml, cssTask.starterHtml);
   assert.equal(cssLesson.blocks.length, 2);
   assert.equal(adaptAuthoredCourseLesson(css, "css-styling").blocks.length, 3);
+});
+
+test("lesson hidden tests are optional and reject blank expected output, duplicates, and >30 cases", () => {
+  assert.equal(validateLessonHiddenTests([]), "");
+  assert.equal(validateLessonHiddenTests([{ input: "2 3", expectedOutput: "5" }, { input: "", expectedOutput: "0" }]), "");
+  assert.notEqual(validateLessonHiddenTests([{ input: "2 3", expectedOutput: "  " }]), "");
+  assert.notEqual(validateLessonHiddenTests([{ input: "1", expectedOutput: "2" }, { input: "1", expectedOutput: "2" }]), "");
+  assert.notEqual(
+    validateLessonHiddenTests(Array.from({ length: 31 }, (_, i) => ({ input: String(i), expectedOutput: String(i) }))),
+    ""
+  );
 });

@@ -1,4 +1,4 @@
-import { algorithmSampleCode } from "../../services/algorithmSample";
+import { algorithmSampleCode, getAlgorithmSampleInfo } from "../../services/algorithmSample";
 import { AuthoredBlocks } from "../../components/Learning/AuthoredLesson";
 import CustomVisualization from "../../components/Learning/CustomVisualization";
 import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
@@ -81,6 +81,33 @@ export default function AlgorithmLab() {
   const currentSector = useAuthoredLessons(staticSector.id, staticSector);
 
   const [activeLessonIdx, setActiveLessonIdx] = useState(0);
+  const [restoredSectorId, setRestoredSectorId] = useState(null);
+  const lastLessonStorageKey = `codeland_algo_last_lesson_${userId}_${staticSector.id}`;
+
+  useEffect(() => {
+    if (restoredSectorId === staticSector.id || !currentSector.lessons.length) return;
+    try {
+      const savedLessonId = localStorage.getItem(lastLessonStorageKey);
+      if (savedLessonId) {
+        const idx = currentSector.lessons.findIndex((lesson) => lesson.id === savedLessonId);
+        if (idx >= 0) setActiveLessonIdx(idx);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setRestoredSectorId(staticSector.id);
+  }, [staticSector.id, currentSector.lessons, lastLessonStorageKey, restoredSectorId]);
+
+  useEffect(() => {
+    if (restoredSectorId !== staticSector.id) return;
+    const lessonId = currentSector.lessons[activeLessonIdx]?.id;
+    if (!lessonId) return;
+    try {
+      localStorage.setItem(lastLessonStorageKey, lessonId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeLessonIdx, currentSector.lessons, lastLessonStorageKey, restoredSectorId, staticSector.id]);
   const [worldProgress, setWorldProgress] = useState(() =>
     loadAlgoWorldProgress(userId)
   );
@@ -272,11 +299,17 @@ export default function AlgorithmLab() {
     }
   };
 
+  const activeSampleInfo = useMemo(
+    () => (!authored && !/\bmain\s*\(/.test(userCode) ? getAlgorithmSampleInfo(currentLesson.id) : null),
+    [authored, userCode, currentLesson.id],
+  );
+
   // Handle Code Playground Execution with real backend Judge API (Run Mode)
   const handleRunCode = async (overrideInput = null) => {
     if (isRunningCode) return;
 
     const inputToUse = overrideInput !== null ? overrideInput : customInput;
+    const runSample = !authored && !/\bmain\s*\(/.test(userCode) ? getAlgorithmSampleInfo(currentLesson.id) : null;
 
     // If code has cin/scanf/getline and no input was provided yet, wait for input!
     if (needsInput && !inputToUse.trim() && overrideInput === null) {
@@ -336,6 +369,7 @@ export default function AlgorithmLab() {
         stderr: result.stderr,
         compileError: result.compileError,
         executionTime: result.executionTime,
+        sampleInfo: runSample,
       });
     } catch (err) {
       setCodeRunOutput({
@@ -473,7 +507,7 @@ export default function AlgorithmLab() {
           <div className={styles.lessonNavRow}>
             {currentSector.lessons.map((les, idx) => {
               const isDone = completedLessons.includes(les.id);
-              const isUnlocked = idx === 0 || completedLessons.includes(currentSector.lessons[idx - 1].id);
+              const isUnlocked = true;
               return (
                 <button
                   key={les.id}
@@ -706,6 +740,31 @@ export default function AlgorithmLab() {
                 />
               </div>
 
+              {/* Sample Test Runner Transparency Notice */}
+              {activeSampleInfo && (
+                <div
+                  style={{
+                    marginTop: "10px",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    background: "rgba(14, 165, 233, 0.08)",
+                    border: "1px solid rgba(56, 189, 248, 0.25)",
+                    fontSize: "11px",
+                    color: "#cbd5e1",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "3px",
+                  }}
+                >
+                  <strong style={{ color: "#38bdf8", fontSize: "10px", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                    Sample Run Harness (Real C++ Compile &amp; Execution)
+                  </strong>
+                  <span style={{ fontFamily: "'Fira Code', monospace", color: "#e2e8f0" }}>
+                    {activeSampleInfo.call} → expected: <strong style={{ color: "#34d399" }}>{activeSampleInfo.expected}</strong>
+                  </span>
+                </div>
+              )}
+
               {/* Custom Input Accordion */}
               <div className={styles.customInputSection}>
                 <button
@@ -731,19 +790,19 @@ export default function AlgorithmLab() {
               <div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
                 <button
                   type="button"
-                  className={styles.runCodeBtn}
-                  style={{ flex: 1, marginTop: 0 }}
+                  className="cl-btn-run"
+                  style={{ flex: 1 }}
                   onClick={() => handleRunCode()}
                   disabled={isRunningCode || isSubmittingCode}
                 >
                   {isRunningCode ? (
                     <>
-                      <Loader2 size={14} className={styles.spinIcon} />
+                      <Loader2 size={15} className="cl-btn-spin" />
                       <span>Running...</span>
                     </>
                   ) : (
                     <>
-                      <Play size={14} />
+                      <Play size={15} fill="currentColor" />
                       <span>Run</span>
                     </>
                   )}
@@ -751,25 +810,19 @@ export default function AlgorithmLab() {
 
                 <button
                   type="button"
-                  className={styles.runCodeBtn}
-                  style={{
-                    flex: 1,
-                    marginTop: 0,
-                    background: "linear-gradient(135deg, #10b981, #059669)",
-                    color: "#ffffff",
-                    boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
-                  }}
+                  className="cl-btn-submit"
+                  style={{ flex: 1 }}
                   onClick={handleSubmitCode}
                   disabled={isRunningCode || isSubmittingCode}
                 >
                   {isSubmittingCode ? (
                     <>
-                      <Loader2 size={14} className={styles.spinIcon} />
-                      <span>Evaluating...</span>
+                      <Loader2 size={15} className="cl-btn-spin" />
+                      <span>Submitting...</span>
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 size={14} />
+                      <CheckCircle2 size={15} />
                       <span>Submit</span>
                     </>
                   )}
@@ -821,8 +874,31 @@ export default function AlgorithmLab() {
 
                   {codeRunOutput.stdout && (
                     <div style={{ whiteSpace: "pre-wrap", fontSize: "12px" }}>
+                      {codeRunOutput.sampleInfo && (
+                        <div style={{ marginBottom: "6px", fontSize: "11px", color: "#94a3b8", fontFamily: "'Fira Code', monospace" }}>
+                          Test: <span style={{ color: "#e2e8f0" }}>{codeRunOutput.sampleInfo.call}</span>
+                          {" · "}Expected: <span style={{ color: "#34d399" }}>{codeRunOutput.sampleInfo.expected}</span>
+                        </div>
+                      )}
                       <strong style={{ color: "#34d399", display: "block", marginBottom: "4px" }}>Standard Output:</strong>
                       <pre style={{ margin: 0, color: "#e2e8f0", whiteSpace: "pre-wrap" }}>{codeRunOutput.stdout}</pre>
+                      {codeRunOutput.sampleInfo && codeRunOutput.success && (
+                        <div
+                          style={{
+                            marginTop: "6px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            color:
+                              codeRunOutput.stdout.trim() === codeRunOutput.sampleInfo.expected.trim()
+                                ? "#34d399"
+                                : "#fbbf24",
+                          }}
+                        >
+                          {codeRunOutput.stdout.trim() === codeRunOutput.sampleInfo.expected.trim()
+                            ? "✓ Syntax OK & matches sample output"
+                            : `≠ Syntax OK, but output differs from sample expected (${codeRunOutput.sampleInfo.expected})`}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

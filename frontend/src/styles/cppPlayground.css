@@ -1,0 +1,279 @@
+/* AlgorithmLab-style visual layout for the C++ lesson compiler panel (visual only). */
+
+.cl-pg-chamber {
+  min-width: 0;
+  display: flex !important;
+  flex-direction: column;
+  padding: 16px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: #030810;
+}
+
+.cl-pg-card {
+  background: rgba(6, 11, 23, 0.85);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  min-width: 0;
+}
+
+.cl-pg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cl-pg-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #34d399;
+  text-transform: uppercase;
+}
+
+.cl-pg-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cl-pg-status {
+  font-size: 11px;
+  font-weight: 700;
+  color: #34d399;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.4px;
+}
+
+.cl-pg-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.65);
+}
+
+.cl-pg-status.is-offline {
+  color: #fb7185;
+}
+
+.cl-pg-status.is-offline i {
+  background: #f43f5e;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.55);
+}
+
+.cl-pg-reset {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.cl-pg-reset:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.cl-pg-editor {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1e1e1e;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cl-pg-editor:focus-within {
+  border-color: #10b981;
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.25);
+}
+
+.cl-pg-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cl-pg-input-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.cl-pg-input-label.is-detected {
+  color: #38bdf8;
+}
+
+.cl-pg-input-area {
+  width: 100%;
+  min-height: 54px;
+  background: #02050f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-family: "Fira Code", monospace;
+  font-size: 12px;
+  color: #e2e8f0;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.cl-pg-input-area:focus {
+  border-color: #38bdf8;
+}
+
+.cl-pg-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.cl-pg-console {
+  background: #01040a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-family: "Fira Code", monospace;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.cl-pg-console.is-success {
+  border-color: #10b981;
+}
+
+.cl-pg-console.is-error {
+  border-color: #f43f5e;
+}
+
+.cl-pg-console.is-waiting {
+  border-color: #38bdf8;
+}
+
+.cl-pg-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cl-pg-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+}
+
+.cl-pg-badge.is-success {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.cl-pg-badge.is-error {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.4);
+}
+
+.cl-pg-badge.is-waiting {
+  background: rgba(14, 165, 233, 0.2);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.cl-pg-console-msg {
+  font-family: inherit;
+  font-size: 11px;
+  color: #94a3b8;
+  word-break: break-word;
+}
+
+.cl-pg-output-pre {
+  margin: 0;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Fira Code", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cl-pg-output-pre.is-error {
+  color: #fda4af;
+}
+
+.cl-pg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cl-pg-reward {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cl-pg-reward span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #64748b;
+}
+
+.cl-pg-reward strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.cl-pg-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

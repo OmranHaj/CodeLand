@@ -709,7 +709,7 @@ function ProjectShowcaseIsland({ level, selected, onSelect, onLocked }) {
                 COMPLETED
               </strong>
             ) : (
-              <strong>CURRENT</strong>
+              <strong>{level.status === "current" ? "CURRENT" : "AVAILABLE"}</strong>
             )}
           </div>
 

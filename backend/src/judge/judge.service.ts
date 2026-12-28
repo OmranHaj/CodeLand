@@ -751,54 +751,308 @@ export class JudgeService {
   /**
    * Run AI Judge evaluation using ai/check_submit.py
    */
-  /** Grade original curriculum against server-owned assignments; preserve the lesson-builder flow. */
+  private inferLessonLanguage(levelSlug: string, lesson?: { blocks?: any }): string {
+    const blocks = Array.isArray(lesson?.blocks) ? lesson.blocks : [];
+    const task = blocks.find((b: any) => b?.type === 'coding-task');
+    if (task && typeof task.language === 'string' && task.language.trim()) {
+      return this.normalizeLanguage(task.language);
+    }
+    if (levelSlug.startsWith('algo-') || levelSlug.startsWith('cpp-')) return 'cpp';
+    const byLevel: Record<string, string> = {
+      'html-foundations': 'html',
+      'css-styling': 'css',
+      'javascript-core': 'javascript',
+      'react-nexus': 'jsx',
+      'project-showcase': 'jsx',
+    };
+    return byLevel[levelSlug] || 'cpp';
+  }
+
+  private buildServerAuthoredPrompt(levelSlug: string, lesson: any): string {
+    const blocks = Array.isArray(lesson?.blocks) ? lesson.blocks : [];
+    const task = blocks.find((b: any) => b?.type === 'coding-task');
+    return [
+      `Level: ${levelSlug}`,
+      lesson?.title && `Lesson: ${lesson.title}`,
+      lesson?.description && `Description: ${lesson.description}`,
+      task?.language && `Language: ${task.language}`,
+      task?.content && `Task: ${task.content}`,
+      task?.sampleInput && `Sample input:\n${task.sampleInput}`,
+      task?.expectedOutput && `Sample expected output:\n${task.expectedOutput}`,
+      task?.timeComplexity && `Required time complexity: ${task.timeComplexity}`,
+      task?.spaceComplexity && `Required space complexity: ${task.spaceComplexity}`,
+      task?.starterHtml && `Page HTML:\n${task.starterHtml}`,
+      task?.starterCss && `Starter stylesheet:\n${task.starterCss}`,
+      task?.referenceCode && `Reference implementation:\n${task.referenceCode}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  private shouldRunHiddenTestsWithExecutor(language: string, studentCode: string): boolean {
+    const normalized = this.normalizeLanguage(language);
+    if (normalized === 'cpp') return true;
+    if (normalized === 'javascript') {
+      return !/\b(document|window|alert|confirm|prompt|localStorage|sessionStorage)\b/.test(studentCode || '');
+    }
+    return false;
+  }
+
+  private async evaluateAiWithHiddenTests(
+    prompt: string,
+    tests: Array<{ input: string; expectedOutput: string }>,
+    dto: AiJudgeDto,
+  ) {
+    const hiddenSection =
+      `HIDDEN SERVER-SIDE TEST CASES (CONFIDENTIAL — verify the student code strictly against EVERY case below. ` +
+      `NEVER quote, copy, paraphrase, or reveal any hidden test input or expected output in feedback_en, feedback_ar, or failed_scenario. ` +
+      `Refer to failures only by test number, e.g. "Hidden test 2".):\n` +
+      tests
+        .map(
+          (t, i) =>
+            `${i + 1}. Input/Scenario: ${t.input || '(none)'}\n   Expected output/behavior: ${t.expectedOutput}`,
+        )
+        .join('\n');
+    return this.evaluateAiSubmission({
+      ...dto,
+      problemText: `${prompt}\n\n${hiddenSection}`,
+    });
+  }
+
+  private async runExecutionTestsWithFeedback(
+    code: string,
+    language: string,
+    inputs: string[],
+    expectedAt: (i: number) => string,
+    prompt: string,
+    dto: AiJudgeDto,
+    options: {
+      timeLimit?: number;
+      memoryLimit?: number;
+      hideTestNumbers?: boolean;
+    } = {},
+  ) {
+    type Verdict = Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>['verdict'];
+    let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
+    try {
+      const runs = await this.executeBatch(code, language, inputs, options.timeLimit, options.memoryLimit);
+      let verdict: Verdict = 'Accepted';
+      let passed = 0;
+      let firstFailedIndex = -1;
+      let firstCompileError: string | null = null;
+      for (let i = 0; i < inputs.length; i++) {
+        const run = runs[i];
+        if (!run) throw new Error('Judge returned an incomplete result.');
+        const current: Verdict =
+          run.status === 'COMPILATION_ERROR'
+            ? 'Compilation Error'
+            : run.status === 'TIME_LIMIT_EXCEEDED'
+              ? 'Time Limit Exceeded'
+              : run.status === 'RUNTIME_ERROR'
+                ? 'Run Time Error'
+                : this.normalizeOutput(run.stdout) === this.normalizeOutput(expectedAt(i))
+                  ? 'Accepted'
+                  : 'Wrong Answer';
+        if (current === 'Accepted') passed++;
+        else if (verdict === 'Accepted') {
+          verdict = current;
+          firstFailedIndex = i;
+          if (current === 'Compilation Error') firstCompileError = run.compileError;
+        }
+      }
+      const failedScenario =
+        verdict === 'Accepted'
+          ? 'None'
+          : verdict === 'Compilation Error'
+            ? firstCompileError || 'Compilation Error'
+            : verdict === 'Time Limit Exceeded' && firstFailedIndex >= 0 && options.hideTestNumbers
+              ? `Time Limit Exceeded on hidden test ${firstFailedIndex + 1}`
+              : verdict === 'Run Time Error' && firstFailedIndex >= 0 && options.hideTestNumbers
+                ? `Runtime Error on hidden test ${firstFailedIndex + 1}`
+                : options.hideTestNumbers && firstFailedIndex >= 0
+                  ? `Passed ${passed}/${inputs.length} server tests (failed hidden test ${firstFailedIndex + 1})`
+                  : `Passed ${passed}/${inputs.length} server tests`;
+      result = {
+        verdict,
+        failed_scenario: failedScenario,
+        feedback_en:
+          verdict === 'Accepted'
+            ? `Your solution passed all server tests (${passed}/${inputs.length}).`
+            : `Your solution passed ${passed}/${inputs.length} server tests. Review your logic and edge cases.`,
+        feedback_ar:
+          verdict === 'Accepted'
+            ? `نجح الحل في جميع الاختبارات (${passed}/${inputs.length}).`
+            : `لم يجتز الحل جميع الاختبارات (${passed}/${inputs.length}). راجع منطق الحل والحالات الحدية.`,
+      };
+    } catch (error) {
+      this.logger.warn('Curriculum execution service unavailable: ' + String(error));
+      return {
+        verdict: 'Run Time Error' as const,
+        failed_scenario: 'Execution service unavailable',
+        feedback_en: 'Could not reach the code execution service. Please try again.',
+        feedback_ar: 'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.',
+        judge_error: true,
+      };
+    }
+    // Always ask Gemini for bilingual feedback matching the code and task;
+    // the real execution verdict is authoritative and never overridden.
+    try {
+      const feedback = await this.evaluateAiSubmission({
+        ...dto,
+        problemText:
+          `${prompt}\n\n` +
+          `AUTHORITATIVE JUDGE VERDICT: ${result.verdict}\n` +
+          `Server tests passed: ${result.verdict === 'Accepted' ? `${inputs.length}/${inputs.length}` : result.failed_scenario}\n` +
+          `Explain in both English (feedback_en) and Arabic (feedback_ar) how well the student's code matches the required task and why it received this verdict. Do not override the verdict or reveal hidden tests.`,
+      });
+      if (!feedback.judge_error) {
+        if (feedback.feedback_en?.trim()) result.feedback_en = feedback.feedback_en.trim();
+        if (feedback.feedback_ar?.trim()) result.feedback_ar = feedback.feedback_ar.trim();
+      }
+    } catch {
+      /* the real verdict and bilingual fallback message are sufficient if AI is offline */
+    }
+    return result;
+  }
+
+  private async persistCurriculumAttempt(
+    userId: string,
+    levelSlug: string,
+    unitSlug: string,
+    unitType: string,
+    studentCode: string,
+    method: string,
+    result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>,
+  ) {
+    const combinedFeedback = [result.feedback_en?.trim(), result.feedback_ar?.trim()].filter(Boolean).join('\n');
+    if (!result.judge_error) {
+      await this.prisma.curriculumAttempt.create({
+        data: { userId, levelSlug, unitSlug, unitType, sourceCode: studentCode, verdict: result.verdict, method, feedback: combinedFeedback },
+      });
+      if (levelSlug === 'project-showcase') {
+        await this.prisma.projectSubmission.create({
+          data: {
+            userId,
+            levelId: levelSlug,
+            sourceCode: studentCode,
+            reviewChecks: { unitSlug, verdict: result.verdict, method, feedback_en: result.feedback_en || '', feedback_ar: result.feedback_ar || '', feedback: combinedFeedback },
+            score: result.verdict === 'Accepted' ? 100 : 0,
+            passed: result.verdict === 'Accepted',
+          },
+        });
+      }
+    }
+  }
+
+  /** Grade original curriculum against server-owned assignments; preserve the lesson-builder flow unless hidden tests are attached. */
   async evaluateCurriculumSubmission(userId: string, dto: AiJudgeDto) {
     const levelSlug = dto.levelId?.trim().toLowerCase();
     const unitSlug = dto.lessonId?.trim().toLowerCase();
     const assessment = levelSlug && unitSlug ? CURRICULUM_ASSESSMENTS[`${levelSlug}/${unitSlug}`] : undefined;
-    if (!assessment || !levelSlug || !unitSlug) return this.evaluateAiSubmission(dto);
-    const level = await this.prisma.level.findUnique({
-      where: { slug: levelSlug },
-      include: { lessons: { where: { status: 'published' } }, challenges: { where: { status: 'published' }, include: { testCases: true } } },
-    });
+    const level =
+      levelSlug && unitSlug && this.prisma.level?.findUnique
+        ? await this.prisma.level.findUnique({
+            where: { slug: levelSlug },
+            include: {
+              lessons: {
+                where: { status: 'published' },
+                include: { testCases: { orderBy: { order: 'asc' } } },
+              },
+              challenges: { where: { status: 'published' }, include: { testCases: true } },
+            },
+          })
+        : null;
+
+    if (!assessment) {
+      if (!levelSlug || !unitSlug || !level || level.status !== 'published') {
+        return this.evaluateAiSubmission(dto);
+      }
+      const lesson = level.lessons.find((item) => item.slug === unitSlug);
+      const hiddenTests = Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
+      if (!lesson || !hiddenTests.length) {
+        return this.evaluateAiSubmission(dto);
+      }
+      const isAuthored = Array.isArray(lesson.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
+      const language = this.inferLessonLanguage(levelSlug, lesson);
+      const prompt = isAuthored ? this.buildServerAuthoredPrompt(levelSlug, lesson) : dto.problemText;
+      let method: string;
+      let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
+      if (this.shouldRunHiddenTestsWithExecutor(language, dto.studentCode)) {
+        method = 'execution-tests';
+        result = await this.runExecutionTestsWithFeedback(
+          dto.studentCode,
+          language,
+          hiddenTests.map((t: any) => t.input),
+          (i) => hiddenTests[i].expectedOutput,
+          prompt,
+          dto,
+          { hideTestNumbers: true },
+        );
+      } else {
+        method = 'ai-hidden-tests';
+        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, dto);
+      }
+      await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, method, result);
+      return { ...result, method };
+    }
+
+    if (!levelSlug || !unitSlug) return this.evaluateAiSubmission(dto);
     if (!level || level.status !== 'published') throw new NotFoundException('Curriculum level is not published.');
     const lesson = level.lessons.find(item => item.slug === unitSlug);
     const challenge = level.challenges.find(item => item.slug === unitSlug || item.id === unitSlug || (levelSlug.startsWith('algo-') && item.slug === `${unitSlug}-quiz`));
-    if (Array.isArray(lesson?.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder')) {
-      return this.evaluateAiSubmission(dto);
+    const isAuthored = Array.isArray(lesson?.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
+    if (isAuthored) {
+      const hiddenTests = Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
+      if (!hiddenTests.length) return this.evaluateAiSubmission(dto);
+      const language = this.inferLessonLanguage(levelSlug, lesson);
+      const prompt = this.buildServerAuthoredPrompt(levelSlug, lesson);
+      let method: string;
+      let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
+      if (this.shouldRunHiddenTestsWithExecutor(language, dto.studentCode)) {
+        method = 'execution-tests';
+        result = await this.runExecutionTestsWithFeedback(
+          dto.studentCode,
+          language,
+          hiddenTests.map((t: any) => t.input),
+          (i) => hiddenTests[i].expectedOutput,
+          prompt,
+          dto,
+          { hideTestNumbers: true },
+        );
+      } else {
+        method = 'ai-hidden-tests';
+        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, dto);
+      }
+      await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, method, result);
+      return { ...result, method };
     }
     if (!(assessment.kind === 'lesson' ? lesson : challenge)) throw new NotFoundException('Curriculum unit is not published.');
     const suite = levelSlug.startsWith('algo-') ? algorithmTestSuite(unitSlug, dto.studentCode) : null;
-    const tests = !suite && assessment.kind === 'challenge' ? challenge?.testCases || [] : [];
+    const lessonHiddenTests = assessment.kind === 'lesson' && Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
+    const useSuite = !!suite && !(lessonHiddenTests.length > 0 && /\bint\s+main\s*\(/.test(dto.studentCode));
+    const tests = !useSuite ? (assessment.kind === 'challenge' ? challenge?.testCases || [] : lessonHiddenTests) : [];
     let method = 'ai-review';
     let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
-    if (suite || tests.length) {
-      method = 'execution-tests';
-      const inputs = suite ? suite.inputs : tests.map(test => test.input);
-      try {
-        const runs = await this.executeBatch(suite?.code || dto.studentCode, assessment.language, inputs, challenge?.timeLimit, challenge?.memoryLimit);
-        type Verdict = Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>['verdict'];
-        let verdict: Verdict = 'Accepted';
-        let passed = 0;
-        for (let i = 0; i < inputs.length; i++) {
-          const run = runs[i];
-          if (!run) throw new Error('Judge returned an incomplete result.');
-          const expected = suite ? suite.expected : tests[i].expectedOutput;
-          const current: Verdict = run.status === 'COMPILATION_ERROR' ? 'Compilation Error' : run.status === 'TIME_LIMIT_EXCEEDED' ? 'Time Limit Exceeded' : run.status === 'RUNTIME_ERROR' ? 'Run Time Error' : this.normalizeOutput(run.stdout) === this.normalizeOutput(expected) ? 'Accepted' : 'Wrong Answer';
-          if (current === 'Accepted') passed++;
-          else if (verdict === 'Accepted') verdict = current;
-        }
-        result = { verdict, failed_scenario: verdict === 'Accepted' ? 'None' : `Passed ${passed}/${inputs.length} server tests`, feedback_ar: verdict === 'Accepted' ? `نجح الحل في جميع الاختبارات (${passed}/${inputs.length}).` : `لم يجتز الحل جميع الاختبارات (${passed}/${inputs.length}). راجع منطق الحل والحالات الحدية.` };
-      } catch (error) {
-        this.logger.warn('Curriculum execution service unavailable: ' + String(error));
-        return { verdict: 'Run Time Error', failed_scenario: 'Execution service unavailable', feedback_ar: 'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.', judge_error: true };
-      }
-      // AI may explain a failure, but it never replaces the actual execution verdict.
-      if (result.verdict !== 'Accepted') {
-        try {
-          const feedback = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt + `\nReal judge verdict: ${result.verdict}. Explain possible causes in Arabic; do not override the verdict.` });
-          if (!feedback.judge_error && feedback.feedback_ar && feedback.verdict === result.verdict) result.feedback_ar = feedback.feedback_ar;
-        } catch { /* the real verdict is sufficient even if AI is offline */ }
+    if (useSuite || tests.length) {
+      if (!useSuite && assessment.kind === 'lesson' && !this.shouldRunHiddenTestsWithExecutor(assessment.language, dto.studentCode)) {
+        method = 'ai-hidden-tests';
+        result = await this.evaluateAiWithHiddenTests(assessment.prompt, tests, dto);
+      } else {
+        method = 'execution-tests';
+        const inputs = useSuite ? suite!.inputs : tests.map((test: any) => test.input);
+        result = await this.runExecutionTestsWithFeedback(
+          useSuite ? suite!.code : dto.studentCode,
+          assessment.language,
+          inputs,
+          (i) => (useSuite ? suite!.expected : tests[i].expectedOutput),
+          assessment.prompt,
+          dto,
+          {
+            timeLimit: challenge?.timeLimit,
+            memoryLimit: challenge?.memoryLimit,
+            hideTestNumbers: !useSuite && assessment.kind === 'lesson',
+          },
+        );
       }
     } else {
       // For program-based C++ exercises without configured hidden cases, real execution
@@ -809,25 +1063,51 @@ export class JudgeService {
           const run = await this.executeCode(dto.studentCode, 'cpp', dto.customInput || '');
           if (run.status !== 'SUCCESS') {
             const verdict = run.status === 'COMPILATION_ERROR' ? 'Compilation Error' : run.status === 'TIME_LIMIT_EXCEEDED' ? 'Time Limit Exceeded' : 'Run Time Error';
-            result = {verdict, failed_scenario: run.compileError || run.stderr || verdict, feedback_ar: `لم ينجح التنفيذ الفعلي للكود: ${verdict}.`};
+            const detail = (run.compileError || run.stderr || verdict).slice(0, 2000);
+            result = {
+              verdict,
+              failed_scenario: run.compileError || run.stderr || verdict,
+              feedback_en: `Your code failed during real execution with verdict: ${verdict}.`,
+              feedback_ar: `لم ينجح التنفيذ الفعلي للكود: ${verdict}.`,
+            };
+            try {
+              const feedback = await this.evaluateAiSubmission({
+                ...dto,
+                problemText:
+                  `${assessment.prompt}\n\n` +
+                  `AUTHORITATIVE JUDGE VERDICT: ${verdict}\n` +
+                  `Compiler/runtime output:\n${detail}\n` +
+                  `Explain in both English (feedback_en) and Arabic (feedback_ar) what caused the error and how to fix it without giving away the full solution. Do not override the verdict.`,
+              });
+              if (!feedback.judge_error) {
+                if (feedback.feedback_en?.trim()) result.feedback_en = feedback.feedback_en.trim();
+                if (feedback.feedback_ar?.trim()) result.feedback_ar = feedback.feedback_ar.trim();
+              }
+            } catch {
+              /* fallback bilingual message above is sufficient if AI is offline */
+            }
           } else {
             result = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt + `\nObserved run output: ${run.stdout.slice(0,2000)}` });
           }
-        } catch { return {verdict:'Run Time Error', failed_scenario:'Execution service unavailable', feedback_ar:'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.', judge_error:true}; }
+        } catch {
+          return {
+            verdict: 'Run Time Error',
+            failed_scenario: 'Execution service unavailable',
+            feedback_en: 'Could not reach the code execution service. Please try again.',
+            feedback_ar: 'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.',
+            judge_error: true,
+          };
+        }
       } else result = await this.evaluateAiSubmission({ ...dto, problemText: assessment.prompt });
     }
-    if (!result.judge_error) {
-      await this.prisma.curriculumAttempt.create({ data: { userId, levelSlug, unitSlug, unitType: assessment.kind, sourceCode: dto.studentCode, verdict: result.verdict, method, feedback: result.feedback_ar } });
-      if (levelSlug === 'project-showcase') {
-        await this.prisma.projectSubmission.create({data: {userId, levelId: levelSlug, sourceCode: dto.studentCode, reviewChecks: {unitSlug, verdict: result.verdict, method, feedback: result.feedback_ar}, score: result.verdict === 'Accepted' ? 100 : 0, passed: result.verdict === 'Accepted'}});
-      }
-    }
+    await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, assessment.kind, dto.studentCode, method, result);
     return { ...result, method };
   }
 
   async evaluateAiSubmission(dto: AiJudgeDto): Promise<{
     verdict: 'Accepted' | 'Wrong Answer' | 'Time Limit Exceeded' | 'Memory Limit Exceeded' | 'Run Time Error' | 'Compilation Error';
     failed_scenario: string;
+    feedback_en?: string;
     feedback_ar: string;
     /** Set when the judge itself failed (timeout, spawn/parse error, model error). */
     judge_error?: boolean;
@@ -871,6 +1151,7 @@ export class JudgeService {
           verdict: 'Time Limit Exceeded',
           failed_scenario: 'AI Evaluation timed out after 45 seconds',
           judge_error: true,
+          feedback_en: 'AI evaluation took longer than expected. Please try again.',
           feedback_ar: 'استغرق التحقق وقتاً أطول من المتوقع، يرجى إعادة المحاولة.',
         });
       }, 45000);
@@ -897,6 +1178,7 @@ export class JudgeService {
             verdict: 'Run Time Error',
             failed_scenario: stderrData || 'Unknown Python process error',
             judge_error: true,
+            feedback_en: 'The AI judge could not analyze your code right now. Please try again.',
             feedback_ar: 'تعذر على المصحح الذكي تحليل الكود حالياً. يرجى إعادة المحاولة.',
           });
         } catch (e: any) {
@@ -905,6 +1187,7 @@ export class JudgeService {
             verdict: 'Run Time Error',
             failed_scenario: e?.message,
             judge_error: true,
+            feedback_en: 'An unexpected error occurred while processing the evaluation result.',
             feedback_ar: 'حدث خطأ غير متوقع أثناء معالجة النتيجة.',
           });
         }
@@ -917,6 +1200,7 @@ export class JudgeService {
           verdict: 'Run Time Error',
           failed_scenario: err?.message,
           judge_error: true,
+          feedback_en: 'Could not start the Python environment for AI evaluation.',
           feedback_ar: 'تعذر تشغيل بيئة بايثون للتحقق الذكي.',
         });
       });

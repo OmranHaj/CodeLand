@@ -99,8 +99,6 @@ export default function HubLayout({ children, title = "Learning space" }) {
     ["/challenges", "Practice Arena", Code2],
     ["/student/contest", "Sunday Arena", Swords],
     ["/student/games", "Code Games", Gamepad2],
-    ["/student/dashboard", "Student View", LayoutDashboard],
-    ["/organization/dashboard", "Organization View", Users],
   ];
 
   const links = isAdmin ? adminLinks : organization ? organizationLinks : studentLinks;
@@ -147,6 +145,7 @@ export default function HubLayout({ children, title = "Learning space" }) {
             <NavLink
               key={to}
               to={to}
+              end={to === "/admin"}
               className={({ isActive }) => (isActive ? "active" : "")}
               onClick={() => setOpen(false)}
             >

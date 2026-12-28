@@ -24,6 +24,7 @@ const {
   ARENA_XP_TIERS,
   formatXp,
   xpAfterHint,
+  validateContestDescription,
   generateArenaContest,
   regenerateArenaContest,
   submitArenaSolution,
@@ -67,4 +68,14 @@ test("student requests never carry XP values", async () => {
   assert.deepEqual(Object.keys(JSON.parse(calls[0].options.body)).sort(), ["code", "language"]);
   assert.match(calls[1].url, /\/arena\/problems\/p-1\/hint$/);
   assert.equal(calls[1].options.body, undefined);
+});
+
+test("validateContestDescription catches obvious non-story inputs and allows English/Arabic themes", () => {
+  assert.equal(validateContestDescription(""), "");
+  assert.equal(validateContestDescription("A bakery managing daily orders"), "");
+  assert.equal(validateContestDescription("رائد فضاء يصلح محطة فضائية"), "");
+  assert.match(validateContestDescription("short"), /10 characters[\s\S]*10 أحرف/);
+  assert.match(validateContestDescription("1234567890"), /two different words[\s\S]*كلمتين/);
+  assert.match(validateContestDescription("aaaaaaaaaaaa"), /two different words[\s\S]*كلمتين/);
+  assert.match(validateContestDescription("test test test"), /two different words[\s\S]*كلمتين/);
 });

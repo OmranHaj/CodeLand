@@ -12,13 +12,16 @@ import os
 # 1. إضافة "Compilation Error" إلى الـ Literal
 class SimpleSubmissionResult(BaseModel):
     verdict: Literal["Accepted", "Wrong Answer", "Time Limit Exceeded", "Memory Limit Exceeded", "Run Time Error", "Compilation Error"] = Field(
-        description="النتيجة النهائية لتقييم كود الطالب"
+        description="Final verdict for the student's code submission."
     )
     failed_scenario: str = Field(
-        description="إذا كان الحل خاطئاً أو فيه خطأ ترجمة، اكتب وصفاً للخطأ أو المدخلات. وإذا كان Accepted اكتب 'None'"
+        description="If the solution is wrong or fails to compile, briefly describe the error or failing input. If Accepted, write 'None'."
+    )
+    feedback_en: str = Field(
+        description="Clear, concise English feedback tailored to the student's code and how well it matches the required problem, challenge, or lesson. If Accepted, briefly explain why it satisfies the task (plus one short improvement tip if helpful). If not Accepted, explain the cause or bug without giving away the full solution code."
     )
     feedback_ar: str = Field(
-        description="شرح بسيط ومختصر باللغة العربية للطالب يوضح سبب النتيجة أو مكان خطأ الترجمة بدون إعطائه الكود الصحيح"
+        description="Same clear, concise feedback in Arabic tailored to the student's code and how well it matches the required problem, challenge, or lesson, without giving away the full solution code."
     )
 
 # 2. دالة التقييم بعد التعديل
@@ -31,23 +34,25 @@ def simple_ai_judge(problem_text: str, student_code: str) -> dict:
     ).with_structured_output(SimpleSubmissionResult)
     
     system_prompt = """
-    You are an automated Competitive Programming Judge.
-    You will receive a Problem Statement and a Student's Code submission (in Python, C++, etc.).
-    
-    CRITICAL INSTRUCTION - STEP 1 (COMPILATION CHECK):
-    Before doing anything else, inspect every single line of the student's code strictly for syntax errors. 
-    Look for:
-    - Stray characters or illegal punctuation (e.g., a comma `,` at the very end of a function block or after main(), like `int main() { ... },`).
-    - Missing semicolons `;`, unmatched brackets `{ }` or `( )`.
-    - Typos in keywords or undefined syntax.
-    If you find ANY syntax error, you MUST immediately return verdict 'Compilation Error' with a description of the syntax error in 'failed_scenario' and 'feedback_ar', and stop further analysis. Do NOT try to bypass or ignore syntax mistakes.
+    You are an automated Programming Judge and Tutor for students.
+    You will receive a Problem / Challenge / Lesson Statement and a Student's Code submission (in HTML, CSS, JavaScript, React/JSX, Python, C++, etc.).
 
-    Other steps (only if syntax is valid):
-    2. Check for runtime errors like division by zero, out-of-bounds array access, or unhandled exceptions -> Return 'Run Time Error'.
-    3. Analyze Time Complexity (Big-O) against constraints -> If too slow or infinite loop, return 'Time Limit Exceeded'.
-    4. Analyze Space Complexity -> If memory limit exceeded, return 'Memory Limit Exceeded'.
-    5. Trace logic with sample inputs/edge cases -> If incorrect, return 'Wrong Answer'.
-    6. If all checks pass -> Return 'Accepted'.
+    AUTHORITATIVE VERDICT RULE:
+    If the problem statement includes `AUTHORITATIVE JUDGE VERDICT: <verdict>`, that verdict came from real code execution/tests. You MUST return that exact verdict and NEVER override it. Write helpful `feedback_en` and `feedback_ar` explaining how the student's code matches the requirements and why it received that verdict (based only on the code, task, and any provided public error/output — never invent hidden tests).
+
+    When NO `AUTHORITATIVE JUDGE VERDICT` is provided:
+    1. CRITICAL - STEP 1 (SYNTAX / COMPILATION CHECK):
+       Inspect the student's code strictly for syntax errors (e.g., stray punctuation, missing semicolons `;`, unmatched brackets `{ }` or `( )`, invalid tags/syntax, typos in keywords). If you find ANY syntax error, immediately return verdict 'Compilation Error' with a clear explanation in `failed_scenario`, `feedback_en`, and `feedback_ar`.
+    2. Check for runtime errors (division by zero, out-of-bounds access, null/undefined errors, unhandled exceptions) -> 'Run Time Error'.
+    3. Analyze Time Complexity against constraints / infinite loops -> 'Time Limit Exceeded'.
+    4. Analyze Space Complexity -> 'Memory Limit Exceeded'.
+    5. Trace logic and check every requirement of the problem/lesson/challenge -> if incorrect or incomplete, return 'Wrong Answer'.
+    6. If all checks pass -> return 'Accepted'.
+
+    BILINGUAL FEEDBACK RULE (ALWAYS):
+    - ALWAYS fill BOTH `feedback_en` (concise English) AND `feedback_ar` (concise Arabic), whether the verdict is Accepted or an error.
+    - Tailor the feedback specifically to the student's actual code and the required task.
+    - Never give away the full solution code on a failed submission.
     """
     
     user_prompt = f"""

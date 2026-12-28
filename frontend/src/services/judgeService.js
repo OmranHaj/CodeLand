@@ -240,6 +240,17 @@ export async function runCppExecution({ code, customInput = "" }) {
 }
 
 /**
+ * Formats bilingual feedback returned by the AI Judge (English + Arabic).
+ * Falls back cleanly to whichever language is present or to the verdict label.
+ */
+export function formatAiFeedback(verdict) {
+  if (!verdict) return "";
+  const en = typeof verdict.feedback_en === "string" ? verdict.feedback_en.trim() : "";
+  const ar = typeof verdict.feedback_ar === "string" ? verdict.feedback_ar.trim() : "";
+  return [en, ar].filter(Boolean).join("\n") || verdict.verdict || "";
+}
+
+/**
  * Backward compatibility alias for runCppExecution
  */
 export async function runCppCodeShared({ code, customInput = "" }) {

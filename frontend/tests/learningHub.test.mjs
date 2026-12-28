@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { getProfile, getSummary, getUser, pathRoute, readStored, startPreview, writeStored } from "../src/services/learningHub.js";
+import { getLastLessonRoute, getProfile, getSummary, getUser, pathRoute, readStored, recordLastLessonRoute, resolveLessonTarget, startPreview, writeStored } from "../src/services/learningHub.js";
+import { buildWebWorldLevels, canAccessWebWorldLevel } from "../src/data/webWorldLevels.js";
 
 const storage = new Map();
 const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) };
@@ -75,4 +76,36 @@ test("a session saved with an account type the site does not know counts as sign
   assert.equal(getUser(), null);
   localStorage.setItem("codeland_current_user", JSON.stringify({ id: "u1", role: "ORGANIZATION" }));
   assert.equal(getUser().id, "u1");
+});
+
+test("all Web World levels are open and non-sequential completion is preserved", () => {
+  const initial = buildWebWorldLevels();
+  assert.equal(initial[0].status, "current");
+  assert.ok(initial.slice(1).every((level) => level.status === "available"));
+  assert.ok(initial.every((level) => canAccessWebWorldLevel(undefined, level.id)));
+
+  const nonSequential = buildWebWorldLevels({ completedLevelIds: ["css-styling"], levelProgress: {} });
+  assert.equal(nonSequential[0].status, "current");
+  assert.equal(nonSequential[1].status, "completed");
+  assert.equal(nonSequential[2].status, "available");
+});
+
+test("last visited lesson route is tracked safely per student across all tracks", () => {
+  const student = { id: "s1", role: "student" };
+  assert.equal(resolveLessonTarget("/student/level/cpp-syntax-core")?.route, "/student/level/cpp-syntax-core");
+  assert.equal(resolveLessonTarget("/student/level/javascript-core")?.pathName, "Web Creator");
+  assert.equal(resolveLessonTarget("/student/algorithm-lab/algo-arrays")?.route, "/student/algorithm-lab/algo-arrays");
+  assert.equal(resolveLessonTarget("/student/dashboard"), null);
+  assert.equal(resolveLessonTarget("https://evil.example"), null);
+
+  assert.equal(recordLastLessonRoute("/student/level/cpp-syntax-core", { id: "d1", role: "student", isDemo: true }), null);
+  assert.equal(recordLastLessonRoute("/student/level/cpp-syntax-core", { id: "a1", role: "admin" }), null);
+
+  recordLastLessonRoute("/student/level/cpp-memory-vault", student);
+  assert.equal(getLastLessonRoute(student)?.route, "/student/level/cpp-memory-vault");
+  assert.equal(getLastLessonRoute(student)?.levelTitle, "Memory Vault");
+
+  recordLastLessonRoute("/student/algorithm-lab/algo-graphs", student);
+  assert.equal(getLastLessonRoute(student)?.route, "/student/algorithm-lab/algo-graphs");
+  assert.equal(getLastLessonRoute({ id: "other", role: "student" }), null);
 });

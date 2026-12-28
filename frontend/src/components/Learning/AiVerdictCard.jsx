@@ -112,6 +112,25 @@ export default function AiVerdictCard({ verdict, onClose }) {
         </div>
       </div>
 
+      {verdict.feedback_en && (
+        <div
+          dir="ltr"
+          style={{
+            fontSize: "13px",
+            lineHeight: "1.6",
+            color: "#f1f5f9",
+            fontWeight: 500,
+            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+            background: "rgba(0, 0, 0, 0.2)",
+            padding: "8px 12px",
+            borderRadius: "8px",
+            borderLeft: `3px solid ${theme.color}`,
+          }}
+        >
+          {verdict.feedback_en}
+        </div>
+      )}
+
       {verdict.feedback_ar && (
         <div
           dir="rtl"

@@ -583,8 +583,16 @@
               0 0 50px -15px rgba(139, 92, 246, 0.25),
               inset 0 1px 1px rgba(255, 255, 255, 0.15);
   margin-bottom: 30px;
-  transform-style: preserve-3d;
-  perspective: 1200px;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.hub-feature:hover,
+.hub-feature.hub-card-3d:hover {
+  transform: none;
+  border-color: rgba(167, 139, 250, 0.45);
+  box-shadow: 0 28px 64px -15px rgba(0, 0, 0, 0.75),
+              0 0 55px -12px rgba(139, 92, 246, 0.32),
+              inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 
 .hub-feature::before {
@@ -601,9 +609,9 @@
 
 .hub-feature-copy {
   position: relative;
-  z-index: 2;
+  z-index: 20;
   max-width: 480px;
-  transform: translateZ(25px);
+  transform: none;
 }
 
 .hub-tag {
@@ -644,10 +652,19 @@
 }
 
 .hub-feature-links {
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
   gap: 18px;
   flex-wrap: wrap;
+}
+
+.hub-feature-links .hub-btn {
+  position: relative;
+  z-index: 26;
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .hub-feature-links > span {
@@ -679,6 +696,7 @@
   place-items: center;
   perspective: 1000px;
   transform-style: preserve-3d;
+  pointer-events: none;
 }
 
 /* 3D Gyroscope Rings */

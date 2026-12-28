@@ -136,28 +136,17 @@ function isValidLevelId(levelId) {
 }
 
 /*
-  The Web World is sequential.
-
-  A later level is never considered completed unless every level before it
-  is also completed. This protects the world progression from malformed
-  localStorage data or direct-route completion attempts.
+  All Web World levels are open from the start, so completed levels can be
+  saved in any order.
 */
-function normalizeSequentialCompletedIds(completedLevelIds = []) {
+function normalizeCompletedIds(completedLevelIds = []) {
   const requestedCompletedIds = new Set(
     completedLevelIds.filter((levelId) => isValidLevelId(levelId)),
   );
 
-  const sequentialCompletedIds = [];
-
-  for (const level of WEB_WORLD_LEVELS_BASE) {
-    if (!requestedCompletedIds.has(level.id)) {
-      break;
-    }
-
-    sequentialCompletedIds.push(level.id);
-  }
-
-  return sequentialCompletedIds;
+  return WEB_WORLD_LEVEL_IDS.filter((levelId) =>
+    requestedCompletedIds.has(levelId),
+  );
 }
 
 /* ====================================================== */
@@ -177,8 +166,7 @@ export function normalizeWebWorldProgress(progress = {}) {
     ? progress.completedLevelIds
     : [];
 
-  const completedLevelIds =
-    normalizeSequentialCompletedIds(rawCompletedLevelIds);
+  const completedLevelIds = normalizeCompletedIds(rawCompletedLevelIds);
 
   const completedSet = new Set(completedLevelIds);
 
@@ -267,7 +255,7 @@ export function buildWebWorldLevels(progress = DEFAULT_WEB_WORLD_PROGRESS) {
   return WEB_WORLD_LEVELS_BASE.map((level, index) => {
     const completed = completedSet.has(level.id);
 
-    let status = "locked";
+    let status = "available";
 
     if (completed) {
       status = "completed";
@@ -307,15 +295,9 @@ export function canAccessWebWorldLevel(
   progress = DEFAULT_WEB_WORLD_PROGRESS,
   levelId,
 ) {
-  if (!isValidLevelId(levelId)) {
-    return false;
-  }
+  void progress;
 
-  const level = buildWebWorldLevels(progress).find(
-    (item) => item.id === levelId,
-  );
-
-  return Boolean(level && level.status !== "locked");
+  return isValidLevelId(levelId);
 }
 
 /* ====================================================== */
@@ -365,11 +347,7 @@ export function updateWebWorldLevelProgress(userId, levelId, progressValue) {
 
   const targetLevel = currentLevels.find((level) => level.id === levelId);
 
-  if (!targetLevel || targetLevel.status === "locked") {
-    console.warn(
-      `[CodeLand] Ignored progress update for locked level "${levelId}".`,
-    );
-
+  if (!targetLevel) {
     return currentProgress;
   }
 
@@ -440,10 +418,10 @@ export function resetWebWorldProgress(userId = "guest") {
 
   Initial state:
   HTML = current
-  CSS = locked
-  JavaScript = locked
-  React = locked
-  Project = locked
+  CSS = available
+  JavaScript = available
+  React = available
+  Project = available
 */
 
 export const WEB_WORLD_LEVELS = buildWebWorldLevels(DEFAULT_WEB_WORLD_PROGRESS);

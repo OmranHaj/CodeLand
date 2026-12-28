@@ -120,4 +120,163 @@ describe('JudgeService.submitChallenge XP', () => {
     await service.submitChallenge('student-1', 'ch-1', { code: 'x', language: 'cpp' } as any);
     expect(prisma.user.findFirst).not.toHaveBeenCalled();
   });
+
+  it('keeps the execution verdict and attaches bilingual Gemini feedback for accepted algorithm lessons', async () => {
+    prisma.level = {
+      findUnique: vi.fn().mockResolvedValue({
+        status: 'published',
+        lessons: [{ slug: 'arr-traversal', blocks: [] }],
+        challenges: [],
+      }),
+    };
+    prisma.curriculumAttempt = { create: vi.fn().mockResolvedValue({ id: 'a1' }) };
+    vi.spyOn(service, 'executeBatch').mockImplementation(async (code) => {
+      const marker = code.match(/std::cout << "([a-f0-9-]+)"/)?.[1] || '';
+      return [0, 1, 2].map(() => ({
+        status: 'SUCCESS',
+        stdout: '1' + marker,
+        stderr: '',
+        compileError: null,
+        executionTime: '0.01s',
+        engine: 'judge0',
+      }));
+    });
+    const ai = vi.spyOn(service, 'evaluateAiSubmission').mockResolvedValue({
+      verdict: 'Wrong Answer',
+      failed_scenario: 'AI disagrees',
+      feedback_en: 'Direct O(1) indexing looks great.',
+      feedback_ar: 'الوصول المباشر ممتاز ومطابق للمطلوب.',
+    });
+
+    const result = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'algo-arrays',
+      lessonId: 'arr-traversal',
+      studentCode: 'int accessLocker(const std::vector<int>& lockers, int index) { return lockers[index]; }',
+      problemText: 'client text',
+    });
+
+    expect(result.verdict).toBe('Accepted');
+    expect(result.feedback_en).toBe('Direct O(1) indexing looks great.');
+    expect(result.feedback_ar).toBe('الوصول المباشر ممتاز ومطابق للمطلوب.');
+    expect(ai).toHaveBeenCalledWith(
+      expect.objectContaining({
+        problemText: expect.stringContaining('AUTHORITATIVE JUDGE VERDICT: Accepted'),
+      }),
+    );
+  });
+
+  it('runs hidden tests via executeBatch for authored C++ lessons without leaking hidden values', async () => {
+    prisma.level = {
+      findUnique: vi.fn().mockResolvedValue({
+        status: 'published',
+        lessons: [
+          {
+            slug: 'custom-adder',
+            title: 'Custom Adder',
+            description: 'Print a + b',
+            blocks: [
+              { id: 'lesson-builder', type: 'lesson-builder', version: 1 },
+              {
+                id: 'task-1',
+                type: 'coding-task',
+                language: 'cpp',
+                content: 'Read two integers and print their sum.',
+                starterCode: 'int main(){}',
+                referenceCode: 'int main(){}',
+              },
+            ],
+            testCases: [
+              { order: 0, input: 'SECRET_10 20', expectedOutput: 'SECRET_30' },
+              { order: 1, input: 'SECRET_3 4', expectedOutput: 'SECRET_7' },
+            ],
+          },
+        ],
+        challenges: [],
+      }),
+    };
+    prisma.curriculumAttempt = { create: vi.fn().mockResolvedValue({ id: 'att-1' }) };
+    const batch = vi.spyOn(service, 'executeBatch').mockResolvedValue([
+      { status: 'SUCCESS', stdout: 'SECRET_30\n', stderr: '', compileError: null, executionTime: '0.01s', engine: 'judge0' },
+      { status: 'SUCCESS', stdout: '999\n', stderr: '', compileError: null, executionTime: '0.01s', engine: 'judge0' },
+    ] as any);
+    const ai = vi.spyOn(service, 'evaluateAiSubmission').mockResolvedValue({
+      verdict: 'Accepted',
+      failed_scenario: 'AI disagrees',
+      feedback_en: 'Check edge cases.',
+      feedback_ar: 'راجع الحالات الحدية.',
+    });
+
+    const result = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'cpp-syntax-core',
+      lessonId: 'custom-adder',
+      studentCode: 'int main() { return 0; }',
+      problemText: 'client text',
+    });
+
+    expect(batch).toHaveBeenCalledWith('int main() { return 0; }', 'cpp', ['SECRET_10 20', 'SECRET_3 4'], undefined, undefined);
+    expect(result.verdict).toBe('Wrong Answer');
+    expect(result.failed_scenario).toBe('Passed 1/2 server tests (failed hidden test 2)');
+    expect(result.failed_scenario).not.toContain('SECRET_');
+    expect(ai.mock.calls[0][0].problemText).not.toContain('SECRET_');
+    expect(prisma.curriculumAttempt.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: 'execution-tests', verdict: 'Wrong Answer', unitType: 'lesson' }),
+      }),
+    );
+  });
+
+  it('passes hidden tests server-side to Gemini for authored HTML lessons', async () => {
+    prisma.level = {
+      findUnique: vi.fn().mockResolvedValue({
+        status: 'published',
+        lessons: [
+          {
+            slug: 'custom-html',
+            title: 'Semantic Card',
+            description: 'Build a semantic card',
+            blocks: [
+              { id: 'lesson-builder', type: 'lesson-builder', version: 1 },
+              {
+                id: 'task-1',
+                type: 'coding-task',
+                language: 'html',
+                content: 'Add an article with an h2 heading.',
+                starterCode: '<div></div>',
+                referenceCode: '<article><h2>Title</h2></article>',
+              },
+            ],
+            testCases: [
+              { order: 0, input: 'Semantic check', expectedOutput: 'Must use <article> wrapping <h2>' },
+            ],
+          },
+        ],
+        challenges: [],
+      }),
+    };
+    prisma.curriculumAttempt = { create: vi.fn().mockResolvedValue({ id: 'att-2' }) };
+    const ai = vi.spyOn(service, 'evaluateAiSubmission').mockResolvedValue({
+      verdict: 'Wrong Answer',
+      failed_scenario: 'Hidden test 1',
+      feedback_en: 'Use semantic HTML tags.',
+      feedback_ar: 'استخدم وسوم HTML دلالية.',
+    });
+
+    const result = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'html-foundations',
+      lessonId: 'custom-html',
+      studentCode: '<div>Hello</div>',
+      problemText: 'client text',
+    });
+
+    expect(result.method).toBe('ai-hidden-tests');
+    expect(result.verdict).toBe('Wrong Answer');
+    expect(ai.mock.calls[0][0].problemText).toContain('HIDDEN SERVER-SIDE TEST CASES');
+    expect(ai.mock.calls[0][0].problemText).toContain('Must use <article> wrapping <h2>');
+    expect(ai.mock.calls[0][0].problemText).not.toContain('client text');
+    expect(prisma.curriculumAttempt.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: 'ai-hidden-tests', verdict: 'Wrong Answer', unitType: 'lesson' }),
+      }),
+    );
+  });
 });

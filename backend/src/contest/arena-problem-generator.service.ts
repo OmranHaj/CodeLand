@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -138,18 +138,45 @@ export class ArenaProblemGeneratorService {
           if (code === 0 && parsed && !parsed.error) {
             return resolve(parsed);
           }
-          const reason =
-            parsed?.error ||
-            stderrData.trim().split('\n').slice(-3).join(' ') ||
-            `exit code ${code}`;
-          this.logger.error(`[Generator] Failed (code ${code}): ${reason}`);
-          reject(new BadGatewayException(`Problem generation failed: ${String(reason).slice(0, 500)}`));
+          reject(this.toGeneratorException(parsed, stderrData, code));
         });
       });
 
       pythonProcess.stdin.write(JSON.stringify(payload), 'utf-8');
       pythonProcess.stdin.end();
     });
+  }
+
+  /**
+   * Maps a generator failure payload into HTTP 400 for invalid admin input or
+   * HTTP 502 for infrastructure/AI failures.
+   */
+  toGeneratorException(
+    parsed: any,
+    stderrData: string,
+    code: number | null,
+  ): BadRequestException | BadGatewayException {
+    if (parsed?.code === 'INVALID_DESCRIPTION') {
+      const reason = String(
+        parsed.error ||
+          'The text does not describe a clear story or theme for a programming contest. Please enter a meaningful idea.\nالنص الذي أدخلته لا يوضح قصة أو فكرة مفهومة لمسابقة برمجية. يرجى إدخال فكرة واضحة.',
+      )
+        .trim()
+        .slice(0, 700);
+      this.logger.warn(`[Generator] Rejected invalid story input: ${reason}`);
+      return new BadRequestException({
+        statusCode: 400,
+        code: 'INVALID_DESCRIPTION',
+        message: reason,
+      });
+    }
+
+    const reason =
+      parsed?.error ||
+      stderrData.trim().split('\n').slice(-3).join(' ') ||
+      `exit code ${code}`;
+    this.logger.error(`[Generator] Failed (code ${code}): ${reason}`);
+    return new BadGatewayException(`Problem generation failed: ${String(reason).slice(0, 500)}`);
   }
 
   private parseTagged(output: string): any | null {

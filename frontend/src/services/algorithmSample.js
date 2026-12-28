@@ -11,6 +11,23 @@ const samples = {
   'grp-bfs-traversal': 'std::cout << countVisited(0,{{1},{0}});',
   'dyn-fib-memo': 'std::cout << fib(6);',
 };
+const sampleDetails = {
+  'arr-traversal': { call: 'accessLocker({4, 9}, 1)', expected: '9' },
+  'arr-two-pointers': { call: 'findPair({1, 4, 8}, 5)', expected: 'true' },
+  'lst-nodes': { call: 'pushFront(&node(5), 2)->val', expected: '2' },
+  'lst-reverse': { call: 'reverse(10 -> 20)->val', expected: '20' },
+  'stk-lifo': { call: 'checkParentheses("(())")', expected: 'true' },
+  'srt-binary-search': { call: 'findIndex({3, 6, 9}, 6)', expected: '1' },
+  'tre-structure-bst': { call: 'findInBST(root(10, left=4), 4)->val', expected: '4' },
+  'hsh-lookup-chaining': { call: 'solveTwoSum({1, 4, 8}, 5)', expected: '0 1' },
+  'grp-bfs-traversal': { call: 'countVisited(0, {{1}, {0}})', expected: '2' },
+  'dyn-fib-memo': { call: 'fib(6)', expected: '8' },
+};
+
+export function getAlgorithmSampleInfo(id) {
+  return sampleDetails[id] || null;
+}
+
 export function algorithmSampleCode(id, studentCode) {
   if (!samples[id] || /\bmain\s*\(/.test(studentCode)) return studentCode;
   let prefix = '';

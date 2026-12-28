@@ -42,6 +42,12 @@ llm = ChatGoogleGenerativeAI(
     temperature=0.7
 )
 
+validation_llm = ChatGoogleGenerativeAI(
+    model=TEXT_MODEL,
+    google_api_key=API_KEY,
+    temperature=0
+)
+
 image_model = ChatGoogleGenerativeAI(
     model=IMAGE_MODEL,
     google_api_key=API_KEY,
@@ -57,12 +63,77 @@ DEFAULT_LEVELS = ["Very Easy", "Easy", "Easy-Medium", "Medium", "Medium-Hard", "
 # the illustration of another problem.
 WRITE_IMAGE_FILES = os.environ.get("CONTEST_WRITE_IMAGE_FILES", "1") != "0"
 
+class InvalidDescriptionError(ValueError):
+    """Raised when the admin's contest description is not meaningful or suitable."""
+
+
 class State(MessagesState):
     description: str 
     problems_level: List[str]
     problem_index: int
     problems_details: Annotated[List[Dict[str, Any]], operator.add]
     generated_briefs: List[dict]
+    is_valid: bool
+    validation_reason: str
+
+
+class StoryValidationOutput(BaseModel):
+    is_valid: bool = Field(
+        description="True only if the text is a meaningful story, theme, scenario, or idea suitable for generating a competitive programming contest. False for gibberish, keyboard mashing, random characters/numbers, repeated filler words, bare greetings, or inappropriate content."
+    )
+    reason_en: str = Field(
+        description="If is_valid is False, one short, clear English sentence explaining why the input was rejected (empty string if valid)."
+    )
+    reason_ar: str = Field(
+        description="If is_valid is False, one short, clear Arabic sentence explaining why the input was rejected (empty string if valid)."
+    )
+
+
+DEFAULT_INVALID_EN = "The text does not describe a clear story or theme for a programming contest. Please enter a meaningful idea."
+DEFAULT_INVALID_AR = "النص الذي أدخلته لا يوضح قصة أو فكرة مفهومة لمسابقة برمجية. يرجى إدخال فكرة واضحة."
+
+
+def validate_input_node(state: State):
+    description = (state.get("description") or "").strip()
+    if not description:
+        return {
+            "is_valid": False,
+            "validation_reason": "The contest story description is empty. Please write a meaningful story or theme.\nوصف قصة المسابقة فارغ. يرجى كتابة قصة أو فكرة واضحة.",
+        }
+
+    system_prompt = """
+    You are a strict input validator for a coding contest story generator for students.
+    Decide whether the admin's input text is a meaningful, understandable story, theme, scenario, or concept (in English, Arabic, or any real human language) that can be turned into 6 connected programming problems.
+
+    ACCEPT (is_valid = True) when the input expresses a real, intelligible idea or theme — even if short (e.g., "A young engineer repairs lighthouses along a stormy coast", "رائد فضاء يصلح محطة فضائية", "A bakery managing daily customer orders").
+
+    REJECT (is_valid = False) even if the text is harmless and NOT offensive, whenever it is:
+    - gibberish, keyboard mashing, or random letters (e.g., "asdfghjkl qwertz", "شسيب بلاتنم يبلا")
+    - random numbers, symbols, or placeholder/test spam (e.g., "1234567890", "test test test", "lorem ipsum")
+    - meaningless fragments or bare greetings/small talk with no theme or story (e.g., "hello how are you", "مرحبا كيفك", "just trying this")
+    - inappropriate, hateful, or unsafe content for students
+
+    If rejected, fill BOTH `reason_en` (one concise English sentence) AND `reason_ar` (one concise Arabic sentence) explaining why the text was rejected and asking for a clear story or theme.
+    """
+
+    structured_validator = validation_llm.with_structured_output(StoryValidationOutput)
+    response = structured_validator.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=f"Admin input to validate:\n{description}"),
+    ])
+
+    reason_en = (response.reason_en or "").strip() or DEFAULT_INVALID_EN
+    reason_ar = (response.reason_ar or "").strip() or DEFAULT_INVALID_AR
+    reason = f"{reason_en}\n{reason_ar}"
+
+    return {
+        "is_valid": bool(response.is_valid),
+        "validation_reason": "" if response.is_valid else reason,
+    }
+
+
+def route_after_validation(state: State):
+    return "story_generator" if state.get("is_valid") else END
 
 class ProblemBrief(BaseModel):
     index: int = Field(description="The problem index from 0 to 5")
@@ -342,9 +413,15 @@ Hint (50% Solution):
 
 def build_contest_app():
     workflow = StateGraph(State)
+    workflow.add_node("validate_input", validate_input_node)
     workflow.add_node("story_generator", story_generator_node)
     workflow.add_node("worker_node", worker_node)
-    workflow.add_edge(START, "story_generator")
+    workflow.add_edge(START, "validate_input")
+    workflow.add_conditional_edges(
+        "validate_input",
+        route_after_validation,
+        {"story_generator": "story_generator", END: END},
+    )
     workflow.add_conditional_edges("story_generator", trigger_workers, ["worker_node"])
     workflow.add_edge("worker_node", END)
     return workflow.compile()
@@ -356,10 +433,17 @@ def generate_contest(description: str, problems_level: List[str] = None) -> Dict
     app = build_contest_app()
     initial_state = {
         "description": description,
-        "problems_level": problems_level
+        "problems_level": problems_level,
+        "is_valid": False,
+        "validation_reason": "",
     }
     
     result = app.invoke(initial_state)
+    if not result.get("is_valid"):
+        raise InvalidDescriptionError(
+            result.get("validation_reason") or f"{DEFAULT_INVALID_EN}\n{DEFAULT_INVALID_AR}"
+        )
+
     sorted_problems = sorted(result["problems_details"], key=lambda x: x["index"])
     
     total_xp = sum(p["baseXp"] for p in sorted_problems)
@@ -382,13 +466,21 @@ def main():
         raw_input = sys.stdin.read()
         data = json.loads(raw_input) if raw_input.strip() else {}
         desc = data.get("description", "")
-        if not raw_input.strip():
-            desc = "A story about a little girl who wants to go to her grandmother's house through the apple orchards, only to encounter a wolf along the way."
-        elif not desc:
-            desc = "An epic competitive programming story exploration across ancient digital ruins."
+        if not isinstance(desc, str) or not desc.strip():
+            raise InvalidDescriptionError(
+                "Please provide a meaningful contest story or theme.\nيرجى كتابة قصة أو فكرة مفهومة للمسابقة."
+            )
 
-        contest = generate_contest(desc)
+        contest = generate_contest(desc.strip())
         print("__CONTEST_RESULT__" + json.dumps(contest, ensure_ascii=False))
+    except InvalidDescriptionError as e:
+        error_res = {
+            "error": str(e),
+            "code": "INVALID_DESCRIPTION",
+            "status": "invalid_input"
+        }
+        print("__CONTEST_RESULT__" + json.dumps(error_res, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
     except Exception as e:
         error_res = {
             "error": str(e),

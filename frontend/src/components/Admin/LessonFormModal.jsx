@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import gsap from "gsap";
 import LessonBlocksEditor from "./LessonBlocksEditor";
-import { AUTHORED_LESSON, isAuthoredLesson, validateAuthoredBlocks } from "../../services/authoredLesson";
+import LessonHiddenTestsEditor from "./LessonHiddenTestsEditor";
+import { AUTHORED_LESSON, isAuthoredLesson, validateAuthoredBlocks, validateLessonHiddenTests } from "../../services/authoredLesson";
 
 export default function LessonFormModal({
   isOpen,
@@ -44,6 +45,8 @@ export default function LessonFormModal({
 
   const builderMode = mode === "add" || isAuthoredLesson(lesson);
   const [blocks, setBlocks] = useState([]);
+  const [hiddenTests, setHiddenTests] = useState([]);
+  const [hiddenTestsChanged, setHiddenTestsChanged] = useState(false);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
   const [isDirty, setIsDirty] = useState(false);
@@ -62,6 +65,16 @@ export default function LessonFormModal({
       setBlocks(mode === "edit" && isAuthoredLesson(lesson)
         ? lesson.blocks.filter((block) => block.type !== AUTHORED_LESSON)
         : []);
+      setHiddenTests(
+        mode === "edit" && Array.isArray(lesson?.hiddenTests)
+          ? lesson.hiddenTests.map((test) => ({
+              id: test.id || crypto.randomUUID(),
+              input: typeof test.input === "string" ? test.input : "",
+              expectedOutput: typeof test.expectedOutput === "string" ? test.expectedOutput : "",
+            }))
+          : []
+      );
+      setHiddenTestsChanged(false);
 
       if (mode === "edit" && lesson) {
         let extractedCode = lesson.code || "";
@@ -252,6 +265,8 @@ export default function LessonFormModal({
       const blocksError = validateAuthoredBlocks(blocks);
       if (blocksError) validationErrors.form = blocksError;
     }
+    const hiddenTestsError = validateLessonHiddenTests(hiddenTests);
+    if (hiddenTestsError && !validationErrors.form) validationErrors.form = hiddenTestsError;
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -266,6 +281,12 @@ export default function LessonFormModal({
           ...(builderMode ? {
             code: undefined,
             blocks: [{ id: "lesson-builder", type: AUTHORED_LESSON, version: 1 }, ...blocks],
+          } : {}),
+          ...(builderMode || hiddenTestsChanged || hiddenTests.length > 0 ? {
+            hiddenTests: hiddenTests.map(({ input, expectedOutput }) => ({
+              input: input || "",
+              expectedOutput: expectedOutput || "",
+            })),
           } : {}),
           order: Number(formData.order),
           estimatedMinutes: Number(formData.estimatedMinutes),
@@ -537,6 +558,17 @@ export default function LessonFormModal({
               />
             </div>
             )}
+            <LessonHiddenTestsEditor
+              tests={hiddenTests}
+              courseId={course?.id}
+              language={course?.defaultLanguage || "javascript"}
+              onChange={(next) => {
+                setHiddenTests(next);
+                setHiddenTestsChanged(true);
+                setIsDirty(true);
+                if (errors.form) setErrors((prev) => ({ ...prev, form: undefined }));
+              }}
+            />
           </div>
 
           {errors.form && <p className="admin-inline-error" role="alert">{errors.form}</p>}

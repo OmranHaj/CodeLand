@@ -96,8 +96,14 @@ describe('LearningService XP is decided by the server', () => {
       expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
 
-    it('rejects completing a locked original lesson', async () => {
-      await expect(service.completeLesson('u1','html-foundations','shared-unit','lesson')).rejects.toThrow('earlier units');
+    it('allows completing an original lesson out of order once its assessment is accepted', async () => {
+      const res = await service.completeLesson('u1', 'html-foundations', 'shared-unit', 'lesson');
+      expect(res.isChallenge).toBe(false);
+      expect(res.xpEarned).toBe(70);
+    });
+
+    it('rejects completing a challenge before earlier units are finished', async () => {
+      await expect(service.completeLesson('u1','html-foundations','html-quiz','challenge')).rejects.toThrow('earlier units');
       expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
 

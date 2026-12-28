@@ -530,7 +530,9 @@ function StudentWorld() {
                 <span>{selectedLevel.order}</span>
                 {selectedLevel.status === "completed"
                   ? "COMPLETED LEVEL"
-                  : "CURRENT LEVEL"}
+                  : selectedLevel.status === "current"
+                    ? "CURRENT LEVEL"
+                    : "AVAILABLE LEVEL"}
               </div>
 
               <h2>{selectedLevel.title}</h2>

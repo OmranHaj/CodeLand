@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Loader2, Play } from "lucide-react";
 import { runCustomCode } from "../../services/judgeService";
 import { recordLessonCompletion } from "../../services/learningContentService";
 import { AUTHORED_LESSON } from "../../services/authoredLesson";
@@ -49,7 +50,10 @@ function Practice({ block }) {
     <p className="authored-prose">{block.content}</p>
     <label>Code ({language})<textarea value={code} rows={8} spellCheck={false} onChange={(event) => { setCode(event.target.value); setOutput(null); }} /></label>
     {block.customInput && !visual && <pre>Input: {block.customInput}</pre>}
-    <button type="button" className="authored-lesson-button" disabled={busy} onClick={run}>{busy ? "Running…" : visual ? "Preview" : "Run code"}</button>
+    <button type="button" className="cl-btn-run" disabled={busy} onClick={run}>
+      {busy ? <Loader2 size={15} className="cl-btn-spin" /> : <Play size={15} fill="currentColor" />}
+      {busy ? "Running..." : visual ? "Preview" : "Run"}
+    </button>
     {rendered !== null && visual && <CustomVisualization block={{ title: "Practice preview", html: language === "html" ? rendered : '<div class="demo">CodeLand preview</div>', css: language === "css" ? rendered : "" }} />}
     {output && <><pre role="status">{output.text || "(No output)"}</pre>{output.matches !== null && <p>{output.matches ? "Output matches the example." : "Output differs from the example."}</p>}</>}
   </div>;

@@ -66,7 +66,12 @@ export async function apiRequest(endpoint, options = {}) {
       errorMessage = data;
     }
 
-    throw new Error(errorMessage);
+    const err = new Error(errorMessage);
+    err.status = response.status;
+    if (typeof data === "object" && data !== null && typeof data.code === "string") {
+      err.code = data.code;
+    }
+    throw err;
   }
 
   return data;

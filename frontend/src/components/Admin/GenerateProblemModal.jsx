@@ -6,6 +6,7 @@ import {
   ARENA_XP_TIERS,
   generateArenaContest,
   regenerateArenaContest,
+  validateContestDescription,
 } from "../../services/arenaProblemService";
 
 const STAGES = [
@@ -29,6 +30,7 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
   const [description, setDescription] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
+  const [errorKind, setErrorKind] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const cardRef = useRef(null);
 
@@ -36,6 +38,7 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
     if (!isOpen) return;
     setDescription(regenerateFrom?.sourceDescription || "");
     setError("");
+    setErrorKind("");
     setElapsed(0);
     if (cardRef.current) {
       gsap.fromTo(
@@ -65,7 +68,8 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
   if (!isOpen) return null;
 
   const trimmed = description.trim();
-  const canSubmit = trimmed.length >= 10 && !isGenerating;
+  const validationError = validateContestDescription(trimmed);
+  const canSubmit = trimmed.length >= 10 && !validationError && !isGenerating;
   const stage = STAGES[Math.min(Math.floor(elapsed / 20), STAGES.length - 1)];
 
   const handleSubmit = async (e) => {
@@ -73,12 +77,14 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
     if (!canSubmit) return;
     setIsGenerating(true);
     setError("");
+    setErrorKind("");
     try {
       const result = isRegenerate
         ? await regenerateArenaContest(regenerateFrom.batchId, { description: trimmed })
         : await generateArenaContest({ description: trimmed });
       onGenerated(result.problems || []);
     } catch (err) {
+      setErrorKind(err.code === "INVALID_DESCRIPTION" || err.status === 400 ? "invalid" : "failed");
       setError(err.message || "Contest generation failed. Nothing was saved.");
     } finally {
       setIsGenerating(false);
@@ -138,13 +144,21 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
                 id="arena-description"
                 rows={5}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (error) {
+                    setError("");
+                    setErrorKind("");
+                  }
+                }}
                 placeholder="e.g. A young engineer repairs the lighthouses along a stormy coast, one beacon at a time…"
                 maxLength={2000}
                 autoFocus
               />
-              {trimmed.length > 0 && trimmed.length < 10 && (
-                <span className="admin-inline-error">Please write at least 10 characters.</span>
+              {validationError && (
+                <span className="admin-inline-error" style={{ whiteSpace: "pre-line" }}>
+                  {validationError}
+                </span>
               )}
             </div>
 
@@ -170,8 +184,12 @@ export default function GenerateProblemModal({ isOpen, onClose, onGenerated, reg
           <div className="arena-error" role="alert">
             <AlertCircle size={16} />
             <div>
-              <strong>Generation failed — nothing was saved.</strong>
-              <p>{error}</p>
+              <strong>
+                {errorKind === "invalid"
+                  ? "Invalid story theme — nothing was saved. / النص غير صالح — لم يتم حفظ أي شيء."
+                  : "Generation failed — nothing was saved."}
+              </strong>
+              <p style={{ whiteSpace: "pre-line" }}>{error}</p>
             </div>
           </div>
         )}

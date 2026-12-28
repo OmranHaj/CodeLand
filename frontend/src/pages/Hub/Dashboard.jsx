@@ -19,6 +19,7 @@ import HubLayout from "../../components/Hub/HubLayout";
 import StudentCheerNotification from "../../components/Hub/StudentCheerNotification";
 import { fetchStudentProgress } from "../../services/learningContentService";
 import { summarizeProgress, trackPercent } from "../../services/progressSummary";
+import { getLastLessonRoute, resolveLessonTarget } from "../../services/learningHub";
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -81,48 +82,22 @@ export default function Dashboard() {
       }
     }
 
-    // Track progress: completed units over each track's published units, from the server
-    // (the same % the organization dashboard shows).
-    const cppLevelIds = [
-      "cpp-syntax-core",
-      "cpp-data-circuits",
-      "cpp-logic-gates",
-      "cpp-function-engine",
-      "cpp-array-matrix",
-      "cpp-memory-vault",
-      "cpp-object-forge",
-      "cpp-stl-command",
-      "cpp-final-system",
-    ];
-
-    // Determine active path from most recently accessed level in DB
+    // Determine the exact last lesson/level: prefer the last visited lesson in this browser,
+    // then fall back to the most recently accessed level from the database.
     const sortedByAccess = [...progressList].sort(
       (a, b) =>
         new Date(b.lastAccessedAt || 0).getTime() -
         new Date(a.lastAccessedAt || 0).getTime()
     );
     const lastActive = sortedByAccess[0];
+    const savedLastLesson = getLastLessonRoute();
+    const dbLastLesson = lastActive ? resolveLessonTarget(lastActive.levelId) : null;
+    const resolvedTarget = savedLastLesson || dbLastLesson;
 
-    let pathName = "Web Creator";
-    let pathRoute = "/student/world";
-
-    if (lastActive) {
-      if (
-        lastActive.trackId === "cpp-developer" ||
-        lastActive.trackId === "cpp" ||
-        cppLevelIds.includes(lastActive.levelId)
-      ) {
-        pathName = "C++ Developer";
-        pathRoute = "/student/cpp-world";
-      } else if (
-        lastActive.trackId === "algorithm-master" ||
-        lastActive.trackId === "algo" ||
-        lastActive.levelId?.includes("algo")
-      ) {
-        pathName = "Algorithm & Data Structures";
-        pathRoute = "/student/python-world";
-      }
-    }
+    const pathName = resolvedTarget ? resolvedTarget.pathName : "Web Creator";
+    const levelTitle = resolvedTarget?.levelTitle || "";
+    const pathRoute = resolvedTarget ? resolvedTarget.route : "/student/world";
+    const hasLastLesson = Boolean(resolvedTarget);
 
     return {
       studentName: name,
@@ -135,7 +110,7 @@ export default function Dashboard() {
       webPercent: trackPercent(data, "web-creator"),
       cppPercent: trackPercent(data, "cpp-developer"),
       algoPercent: trackPercent(data, "algorithm-master"),
-      activePathInfo: { name: pathName, route: pathRoute },
+      activePathInfo: { name: pathName, levelTitle, route: pathRoute, hasLastLesson },
       goalProgress: Math.min(challenges, goal),
     };
   }, [data]);
@@ -299,10 +274,10 @@ export default function Dashboard() {
       {/* 3D HERO COMPANION & FEATURE */}
       {/* ================================================= */}
       <section
-        className="hub-feature hub-card-3d"
+        className="hub-feature"
         aria-label="Continue learning"
       >
-        <div className="hub-feature-copy hub-3d-layer-front">
+        <div className="hub-feature-copy">
           <span className="hub-tag">
             <span>✦</span> YOUR ADVENTURE AWAITS
           </span>
@@ -317,10 +292,14 @@ export default function Dashboard() {
           </p>
           <div className="hub-feature-links">
             <Link className="hub-btn primary" to={activePathInfo.route}>
-              {lessonsCount > 0 ? "Continue learning" : "Start your journey"}
+              {lessonsCount > 0 || activePathInfo.hasLastLesson ? "Continue learning" : "Start your journey"}
               <ArrowRight size={15} />
             </Link>
-            <span>{activePathInfo.name} path</span>
+            <span>
+              {activePathInfo.levelTitle
+                ? `${activePathInfo.name} · ${activePathInfo.levelTitle}`
+                : `${activePathInfo.name} path`}
+            </span>
           </div>
         </div>
 

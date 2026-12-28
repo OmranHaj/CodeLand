@@ -62,6 +62,70 @@ export function getSummary(user = getUser()) {
 }
 export const pathRoute = id => id === "cpp-developer" ? "/student/cpp-world" : id === "python-explorer" ? "/student/python-world" : "/student/world";
 
+const LAST_LESSON_PREFIX = "codeland_last_lesson_";
+const KNOWN_WEB_LEVELS = new Map(WEB_WORLD_LEVELS_BASE.map((level) => [level.id, level.title]));
+const KNOWN_CPP_LEVELS = new Map(CPP_WORLD_LEVELS_BASE.map((level) => [level.id, level.title]));
+
+/** Resolves a pathname or level id to a safe lesson route and readable label. */
+export function resolveLessonTarget(pathOrLevelId) {
+  const raw = String(pathOrLevelId || "").trim().toLowerCase();
+  if (!raw) return null;
+
+  const algoMatch = /^\/student\/algorithm-lab\/([a-z0-9-]+)$/.exec(raw);
+  const levelMatch = /^\/student\/level\/([a-z0-9-]+)$/.exec(raw);
+  const slug = algoMatch ? algoMatch[1] : levelMatch ? levelMatch[1] : raw;
+
+  if (KNOWN_WEB_LEVELS.has(slug)) {
+    return {
+      levelId: slug,
+      route: `/student/level/${slug}`,
+      pathName: "Web Creator",
+      levelTitle: KNOWN_WEB_LEVELS.get(slug),
+    };
+  }
+  if (KNOWN_CPP_LEVELS.has(slug)) {
+    return {
+      levelId: slug,
+      route: `/student/level/${slug}`,
+      pathName: "C++ Developer",
+      levelTitle: KNOWN_CPP_LEVELS.get(slug),
+    };
+  }
+  if (slug.startsWith("algo-") && /^algo-[a-z0-9-]+$/.test(slug)) {
+    const label = slug.slice(5).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    return {
+      levelId: slug,
+      route: `/student/algorithm-lab/${slug}`,
+      pathName: "Algorithm & Data Structures",
+      levelTitle: label,
+    };
+  }
+  return null;
+}
+
+export function recordLastLessonRoute(pathname, user = getUser()) {
+  if (!user || user.isDemo || String(user.role || "").toLowerCase() !== "student") return null;
+  const target = resolveLessonTarget(pathname);
+  if (!target || !String(pathname || "").startsWith("/student/")) return null;
+  try {
+    localStorage.setItem(`${LAST_LESSON_PREFIX}${userKey(user)}`, JSON.stringify({
+      ...target,
+      visitedAt: Date.now(),
+    }));
+  } catch {
+    // ignore storage errors
+  }
+  return target;
+}
+
+export function getLastLessonRoute(user = getUser()) {
+  if (!user) return null;
+  const saved = readStored(`${LAST_LESSON_PREFIX}${userKey(user)}`, null);
+  if (!saved || typeof saved.route !== "string") return null;
+  const verified = resolveLessonTarget(saved.route);
+  return verified ? { ...verified, visitedAt: Number(saved.visitedAt) || 0 } : null;
+}
+
 export function getOrganizationCode(user = getUser()) {
   if (!user) return null;
   const role = (user.role || "").toLowerCase();

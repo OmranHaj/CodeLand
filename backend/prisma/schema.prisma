@@ -290,11 +290,25 @@ model Lesson {
   blocks           Json     @default("[]")
   levelId          String
   level            Level    @relation(fields: [levelId], references: [id], onDelete: Cascade)
+  testCases        LessonTestCase[]
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   @@unique([levelId, slug])
   @@index([levelId])
+}
+
+// Hidden tests attached by an admin to any curriculum lesson. Never sent to students.
+model LessonTestCase {
+  id             String   @id @default(uuid())
+  lessonId       String
+  input          String   @db.Text
+  expectedOutput String   @db.Text
+  order          Int      @default(0)
+  createdAt      DateTime @default(now())
+  lesson         Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([lessonId, order])
 }
 
 model Challenge {

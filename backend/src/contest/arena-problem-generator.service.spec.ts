@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { BadGatewayException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException } from '@nestjs/common';
 import { ArenaProblemGeneratorService } from './arena-problem-generator.service.js';
+import { hasMeaningfulStoryShape } from './dto/generate-arena-problem.dto.js';
 
 // 1x1 transparent PNG
 const PNG_DATA_URL =
@@ -116,5 +117,39 @@ describe('ArenaProblemGeneratorService.mapProblem', () => {
       service.mapProblem(generatorProblem({ examples: [], sampleTests: [] })),
     ).toThrow(/missing: examples/);
     expect(() => service.mapProblem(generatorProblem({ title: '  ' }))).toThrow(/title/);
+  });
+
+  it('maps INVALID_DESCRIPTION generator failures to HTTP 400 and others to HTTP 502', () => {
+    const badInput = service.toGeneratorException(
+      { code: 'INVALID_DESCRIPTION', error: 'Text is gibberish.' },
+      '',
+      1,
+    );
+    expect(badInput).toBeInstanceOf(BadRequestException);
+    expect(badInput.getResponse()).toEqual({
+      statusCode: 400,
+      code: 'INVALID_DESCRIPTION',
+      message: 'Text is gibberish.',
+    });
+
+    const outage = service.toGeneratorException({ error: 'API overloaded' }, '', 1);
+    expect(outage).toBeInstanceOf(BadGatewayException);
+    expect(outage.message).toContain('API overloaded');
+  });
+});
+
+describe('hasMeaningfulStoryShape', () => {
+  it('accepts short meaningful English and Arabic themes', () => {
+    expect(hasMeaningfulStoryShape('A bakery managing orders')).toBe(true);
+    expect(hasMeaningfulStoryShape('رائد فضاء يصلح محطة فضائية')).toBe(true);
+  });
+
+  it('rejects numbers, repeated words, repeated letters, and short text', () => {
+    expect(hasMeaningfulStoryShape('1234567890')).toBe(false);
+    expect(hasMeaningfulStoryShape('!@#$%^&*()_+-=')).toBe(false);
+    expect(hasMeaningfulStoryShape('aaaaaaaaaaaa')).toBe(false);
+    expect(hasMeaningfulStoryShape('test test test')).toBe(false);
+    expect(hasMeaningfulStoryShape('ab ab ab ab')).toBe(false);
+    expect(hasMeaningfulStoryShape('short')).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import NativeAuthoredContent from "../../components/Learning/NativeAuthoredContent";
-import { submitWithAiJudge } from "../../services/judgeService";
+import { formatAiFeedback, submitWithAiJudge } from "../../services/judgeService";
 import { buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -14,6 +14,7 @@ import {
   Eye,
   FileCode2,
   LockKeyhole,
+  Loader2,
   Palette,
   Play,
   Rocket,
@@ -1339,13 +1340,13 @@ function ProjectShowcase() {
           levelId: LEVEL_ID,
         });
         if (response.verdict !== "Accepted") {
-          setPreviewStatus({ state: "error", message: response.feedback_ar || response.verdict });
+          setPreviewStatus({ state: "error", message: formatAiFeedback(response) });
           triggerRobotReaction("sad");
           return;
         }
         const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.xp, "lesson");
         if (!saved?.success) throw new Error("Unable to save lesson progress.");
-        setPreviewStatus({ state: "success", message: response.feedback_ar || "Accepted" });
+        setPreviewStatus({ state: "success", message: formatAiFeedback(response) || "Accepted" });
       } catch (error) {
         setPreviewStatus({ state: "error", message: error.message || "Unable to submit project." });
         return;
@@ -1354,9 +1355,10 @@ function ProjectShowcase() {
       setAuthoredSubmitting(true);
       try {
         const response = await submitWithAiJudge({ problemText: activeUnit.title, studentCode: activeDraft + "\n/* Stylesheet */\n" + activeStyleDraft, lessonId: activeUnit.id, levelId: LEVEL_ID });
-        if (response.verdict !== "Accepted") throw new Error(response.feedback_ar || response.verdict);
-        const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.xp, "lesson");
+        if (response.verdict !== "Accepted") throw new Error(formatAiFeedback(response) || response.verdict);
+        const saved = await recordLessonCompletion(LEVEL_ID, activeUnit.id, activeUnit.xp, activeUnit.isFinal ? "challenge" : "lesson");
         if (!saved?.success) throw new Error("Unable to save verified project progress.");
+        setPreviewStatus({ state: "success", message: formatAiFeedback(response) || "Accepted" });
       } catch (error) {
         setPreviewStatus({state: "error", message: error.message || "Unable to submit project."});
         triggerRobotReaction("sad");
@@ -1982,17 +1984,18 @@ function ProjectShowcase() {
                       ? styles.previewStatusError
                       : ""
                   }`}
+                  style={{ whiteSpace: "pre-line" }}
                 >
                   {previewStatus.message}
                 </span>
 
                 <button
                   type="button"
-                  className={styles.runButton}
+                  className="cl-btn-run"
                   onClick={runPreview}
                 >
-                  <Play size={13} />
-                  {hasRunAttempted ? "Run Again" : "Run"}
+                  <Play size={15} fill="currentColor" />
+                  Run
                 </button>
               </div>
             </div>
@@ -2223,11 +2226,11 @@ function ProjectShowcase() {
 
                     <button
                       type="button"
-                      className={styles.projectCheckRunButton}
+                      className="cl-btn-run"
                       onClick={runPreview}
                     >
-                      <Play size={13} />
-                      Run Again
+                      <Play size={15} fill="currentColor" />
+                      Run
                     </button>
                   </div>
                 </div>
@@ -2271,9 +2274,11 @@ function ProjectShowcase() {
             <div className={styles.completeActions}>
               <button
                 type="button"
-                className={`${styles.completeButton} ${
-                  activeComplete ? styles.completeButtonDone : ""
-                }`}
+                className={
+                  activeComplete
+                    ? `${styles.completeButton} ${styles.completeButtonDone}`
+                    : "cl-btn-submit"
+                }
                 onClick={completeProject}
                 disabled={!canCompleteProject || activeComplete || authoredSubmitting || (isAuthoredLesson(activeUnit) && !getAuthoredCodingTask(activeUnit))}
                 aria-disabled={!canCompleteProject || activeComplete}
@@ -2297,8 +2302,12 @@ function ProjectShowcase() {
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 size={16} />
-                    {isAuthoredLesson(activeUnit) ? (authoredSubmitting ? "Submitting…" : "Submit Project") : "Complete Project"}
+                    {isAuthoredLesson(activeUnit) && authoredSubmitting ? (
+                      <Loader2 size={15} className="cl-btn-spin" />
+                    ) : (
+                      <CheckCircle2 size={15} />
+                    )}
+                    {isAuthoredLesson(activeUnit) && authoredSubmitting ? "Submitting..." : "Submit"}
                   </>
                 )}
               </button>

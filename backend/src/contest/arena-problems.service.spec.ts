@@ -134,7 +134,7 @@ describe('ArenaProblemsService', () => {
         findUnique: vi.fn(async () => (registered ? { id: 'r-1' } : null)),
       },
       arenaContest: { create: vi.fn(), update: vi.fn() },
-      arenaTestCase: { findMany: vi.fn(async () => hiddenTests), deleteMany: vi.fn().mockResolvedValue({count:0}), count:vi.fn().mockResolvedValue(3) },
+      arenaTestCase: { findMany: vi.fn(async () => hiddenTests), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), count: vi.fn().mockResolvedValue(3) },
       $transaction: vi.fn(async (arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
     };
     judge = {
@@ -154,6 +154,7 @@ describe('ArenaProblemsService', () => {
       evaluateAiSubmission: vi.fn().mockResolvedValue({
         verdict: 'Accepted',
         failed_scenario: 'None',
+        feedback_en: 'Great work!',
         feedback_ar: 'ممتاز',
       }),
     };
@@ -305,7 +306,7 @@ describe('ArenaProblemsService', () => {
       expect(res.xpAwarded).toBe(100);
     });
 
-    it('awards nothing on a wrong answer and skips the AI judge', async () => {
+    it('awards nothing on a wrong answer and keeps executor verdict with bilingual AI feedback', async () => {
       judge.executeCode.mockResolvedValue({
         status: 'SUCCESS',
         stdout: '5',
@@ -313,11 +314,24 @@ describe('ArenaProblemsService', () => {
         compileError: null,
         executionTime: null,
       });
+      judge.evaluateAiSubmission.mockResolvedValueOnce({
+        verdict: 'Accepted',
+        failed_scenario: 'None',
+        feedback_en: 'Check the multiplication logic on example 1.',
+        feedback_ar: 'راجع منطق الضرب في المثال الأول.',
+      });
       const res = await service.submit('student-1', 'p-1', { code: 'x' });
       expect(res.verdict).toBe('Wrong Answer');
       expect(res.xpAwarded).toBe(0);
       expect(res.hint).toBeNull();
-      expect(judge.evaluateAiSubmission).not.toHaveBeenCalled();
+      expect(res.feedbackEn).toBe('Check the multiplication logic on example 1.');
+      expect(res.feedbackAr).toBe('راجع منطق الضرب في المثال الأول.');
+      expect(judge.evaluateAiSubmission).toHaveBeenCalledWith(
+        expect.objectContaining({
+          problemText: expect.stringContaining('AUTHORITATIVE JUDGE VERDICT: Wrong Answer'),
+        }),
+      );
+      expect(judge.evaluateAiSubmission.mock.calls[0][0].problemText).not.toContain('Double it.');
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
@@ -438,10 +452,12 @@ describe('ArenaProblemsService', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('refuses publishing a problem without three hidden tests', async () => {
-      prisma.arenaTestCase.count.mockResolvedValue(2);
-      await expect(service.setStatus('admin-1', 'p-1', 'PUBLISHED' as any)).rejects.toThrow('3 distinct hidden tests');
-      expect(prisma.arenaProblem.update).not.toHaveBeenCalled();
+    it('allows publishing a problem without hidden tests', async () => {
+      prisma.arenaTestCase.count.mockResolvedValue(0);
+      await expect(service.setStatus('admin-1', 'p-1', 'PUBLISHED' as any)).resolves.toMatchObject({
+        status: 'PUBLISHED',
+      });
+      expect(prisma.arenaProblem.update).toHaveBeenCalled();
     });
 
     it('refuses to regenerate a set once students attempted it', async () => {
@@ -629,10 +645,22 @@ describe('ArenaProblemsService', () => {
       expect(body).not.toContain('2000000000');
     });
 
-    it('decides from the tests alone — the AI judge is not consulted', async () => {
+    it('decides the verdict from the tests alone while attaching bilingual AI feedback', async () => {
       runs(correct);
-      await service.submit('student-1', 'p-1', { code: 'x' });
-      expect(judge.evaluateAiSubmission).not.toHaveBeenCalled();
+      judge.evaluateAiSubmission.mockResolvedValueOnce({
+        verdict: 'Wrong Answer',
+        failed_scenario: 'AI disagrees',
+        feedback_en: 'Clean solution matching all requirements.',
+        feedback_ar: 'حل نظيف ومطابق لكل المتطلبات.',
+      });
+      const res = await service.submit('student-1', 'p-1', { code: 'x' });
+      expect(res.verdict).toBe('Accepted');
+      expect(res.feedbackEn).toBe('Clean solution matching all requirements.');
+      expect(res.feedbackAr).toBe('حل نظيف ومطابق لكل المتطلبات.');
+      const sentPrompt = judge.evaluateAiSubmission.mock.calls[0][0].problemText;
+      expect(sentPrompt).toContain('AUTHORITATIVE JUDGE VERDICT: Accepted');
+      expect(sentPrompt).not.toContain('1000000000');
+      expect(sentPrompt).not.toContain('2000000000');
     });
 
     it('sends the examples and every hidden test in ONE batch, in order', async () => {
