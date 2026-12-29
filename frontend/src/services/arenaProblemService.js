@@ -189,3 +189,17 @@ export async function addArenaHiddenTest(id, input, expectedOutput) {
 export async function removeArenaHiddenTest(id, testId) {
   return apiRequest(`/admin/arena/problems/${id}/hidden-tests/${testId}`, {method: "DELETE"});
 }
+
+export async function generateArenaHiddenTests(id, payload) {
+  return apiRequest(`/admin/arena/problems/${id}/hidden-tests/generate`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function saveArenaHiddenTests(id, payload) {
+  return apiRequest(`/admin/arena/problems/${id}/hidden-tests/save`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}

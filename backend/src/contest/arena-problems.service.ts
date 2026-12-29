@@ -7,7 +7,10 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ArenaProblem, ArenaProblemAttempt, ArenaProblemStatus, Prisma } from '@prisma/client';
+import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { JudgeService } from '../judge/judge.service.js';
 import { LearningService } from '../learning/learning.service.js';
@@ -25,6 +28,32 @@ import {
 } from './dto/generate-arena-problem.dto.js';
 import { UpdateArenaProblemDto } from './dto/update-arena-problem.dto.js';
 import { ArenaSolutionDto } from './dto/arena-solution.dto.js';
+import {
+  GenerateHiddenTestsDto,
+  SaveGeneratedHiddenTestsDto,
+} from './dto/generate-hidden-tests.dto.js';
+
+const INPUT_GENERATOR_PREFIX = '__ARENA_INPUTS__';
+const INPUT_GENERATOR_TIMEOUT_MS = 10_000;
+const INPUT_GENERATOR_MAX_STDOUT = 5 * 1024 * 1024;
+const ARENA_MAX_HIDDEN_TESTS = 30;
+const ARENA_MAX_IO_CHARS = 100_000;
+const ARENA_MAX_BRUTE_CHECKS = 15;
+const ARENA_MAX_EXECUTIONS = 90;
+
+interface GeneratedInputSpec {
+  input: string;
+  kind: 'edge' | 'random' | 'large';
+  check_brute?: boolean;
+}
+
+export interface ValidationSummary {
+  total: number;
+  edge: number;
+  random: number;
+  large: number;
+  bruteChecked: number;
+}
 
 /** Every column except the image bytes, for list queries. */
 const PROBLEM_SUMMARY_SELECT = {
@@ -78,23 +107,50 @@ export class ArenaProblemsService {
       select: {
         ...PROBLEM_SUMMARY_SELECT,
         sourceDescription: true,
-        _count: { select: { attempts: true } },
+        referenceSolution: true,
+        validationStatus: true,
+        validationError: true,
+        _count: { select: { attempts: true, testCases: true } },
       },
     });
 
-    const solvedCounts = await this.prisma.arenaProblemAttempt.groupBy({
-      by: ['problemId'],
-      where: { solved: true, problemId: { in: problems.map((p) => p.id) } },
-      _count: { _all: true },
-    });
+    const problemIds = problems.map((p) => p.id);
+    const [solvedCounts, manualCounts] = problemIds.length
+      ? await Promise.all([
+          this.prisma.arenaProblemAttempt.groupBy({
+            by: ['problemId'],
+            where: { solved: true, problemId: { in: problemIds } },
+            _count: { _all: true },
+          }),
+          this.prisma.arenaTestCase.groupBy
+            ? this.prisma.arenaTestCase.groupBy({
+                by: ['problemId'],
+                where: { kind: 'manual', problemId: { in: problemIds } },
+                _count: { _all: true },
+              })
+            : Promise.resolve([]),
+        ])
+      : [[], []];
     const solvedByProblem = new Map(solvedCounts.map((s) => [s.problemId, s._count._all]));
+    const manualByProblem = new Map(manualCounts.map((m) => [m.problemId, m._count._all]));
 
-    return problems.map(({ _count, imageMimeType, ...problem }) => ({
-      ...problem,
-      hasImage: Boolean(imageMimeType),
-      attemptCount: _count.attempts,
-      solvedCount: solvedByProblem.get(problem.id) ?? 0,
-    }));
+    return problems.map(({ _count, imageMimeType, referenceSolution, ...problem }) => {
+      const hiddenTestCount = _count.testCases ?? 0;
+      const legacyManual =
+        hiddenTestCount > 0 && problem.validationStatus !== 'validated' && !referenceSolution;
+      const manualTestCount = legacyManual
+        ? hiddenTestCount
+        : (manualByProblem.get(problem.id) ?? 0);
+      return {
+        ...problem,
+        hasImage: Boolean(imageMimeType),
+        attemptCount: _count.attempts,
+        solvedCount: solvedByProblem.get(problem.id) ?? 0,
+        hiddenTestCount,
+        manualTestCount,
+        hiddenTestStatus: this.hiddenTestStatusOf(problem.validationStatus, hiddenTestCount),
+      };
+    });
   }
 
   async getForAdmin(id: string) {
@@ -110,13 +166,18 @@ export class ArenaProblemsService {
       }),
     ]);
     const preview = (text: string) => (text.length > 160 ? `${text.slice(0, 160)}… (${text.length} chars)` : text);
+    const manualTestCount = tests.filter((t) => this.isManualTestRow(t, problem)).length;
     return {
       ...this.toAdminView(problem, { attemptCount, solvedCount, hintCount }),
+      hiddenTestCount: tests.length,
+      manualTestCount,
+      hiddenTestStatus: this.hiddenTestStatusOf(problem.validationStatus, tests.length),
       // Admin only: hidden tests are never part of any student response.
       hiddenTests: tests.map((t) => ({
         id: t.id,
         number: t.order + 1,
         kind: t.kind,
+        isManual: this.isManualTestRow(t, problem),
         input: preview(t.input),
         expectedOutput: preview(t.expectedOutput),
       })),
@@ -327,9 +388,234 @@ export class ArenaProblemsService {
       const existing = await tx.arenaTestCase.findMany({where: {problemId: id}});
       if (existing.length >= 30) throw new BadRequestException('Maximum 30 hidden tests per problem.');
       if (existing.some(test => test.input.trim() === input.trim()) || (Array.isArray(problem.examples) && problem.examples.some((example: any) => String(example.input).trim() === input.trim()))) throw new BadRequestException('Choose a distinct input that is not a public example.');
-      await tx.arenaTestCase.create({data: {problemId:id, order: Math.max(-1, ...existing.map(test => test.order)) + 1, kind:'edge', input, expectedOutput}});
+      await tx.arenaTestCase.create({data: {problemId:id, order: Math.max(-1, ...existing.map(test => test.order)) + 1, kind:'manual', input, expectedOutput}});
       await tx.adminAuditLog.create({data: {adminId, action:'ARENA_HIDDEN_TEST_ADDED', metadata:{problemId:id}}});
     });
+    return this.getForAdmin(id);
+  }
+
+  /**
+   * Generates hidden test inputs with ai/generate_arena_inputs.py (stdlib only,
+   * zero AI/Gemini calls), then validates the admin's reference and optional
+   * brute-force Python solutions exclusively inside Judge0 via
+   * JudgeService.executeBatch. Does NOT overwrite existing ArenaTestCase rows.
+   */
+  async generateAndValidateHiddenTests(
+    adminId: string,
+    id: string,
+    dto: GenerateHiddenTestsDto,
+  ) {
+    const problem = await this.assertEditableHiddenTests(id);
+    const referenceSolution = dto.referenceSolution;
+    const bruteForceSolution = dto.bruteForceSolution?.trim() ? dto.bruteForceSolution : null;
+    if (!referenceSolution.trim()) {
+      throw new BadRequestException('Reference Python solution is required.');
+    }
+
+    const genResult = await this.runArenaInputGenerator({
+      generatorType: dto.generatorType,
+      params: dto.params ?? {},
+      count: dto.count ?? 10,
+      examples: this.examplesOf(problem).map((ex) => ({ input: ex.input, output: ex.output })),
+      customInputs: dto.customInputs ?? [],
+      seed: dto.seed,
+    });
+
+    if (!genResult.ok) {
+      throw new BadRequestException(genResult.error || 'Could not generate inputs.');
+    }
+
+    const validation = await this.validateHiddenTestsWithJudge(
+      problem,
+      referenceSolution,
+      bruteForceSolution,
+      genResult.inputs,
+    );
+
+    if (validation.status === 'failed') {
+      await this.prisma.arenaProblem.update({
+        where: { id },
+        data: {
+          validationStatus: 'failed',
+          validationError: validation.error,
+        },
+      });
+      await this.prisma.adminAuditLog.create({
+        data: {
+          adminId,
+          action: 'ARENA_HIDDEN_TESTS_VALIDATION_FAILED',
+          metadata: { problemId: id, stage: validation.stage, generatorType: dto.generatorType },
+        },
+      });
+    }
+
+    return {
+      ...validation,
+      warnings: genResult.warnings ?? [],
+    };
+  }
+
+  /**
+   * Persists admin-approved hidden tests inside a single transaction after
+   * re-running validation and computing expectedOutput server-side via Judge0.
+   * Never trusts expected outputs sent from the browser.
+   */
+  async saveGeneratedHiddenTests(
+    adminId: string,
+    id: string,
+    dto: SaveGeneratedHiddenTestsDto,
+  ) {
+    const problem = await this.assertEditableHiddenTests(id);
+    const referenceSolution = dto.referenceSolution;
+    const bruteForceSolution = dto.bruteForceSolution?.trim() ? dto.bruteForceSolution : null;
+    if (!referenceSolution.trim()) {
+      throw new BadRequestException('Reference Python solution is required.');
+    }
+
+    const mode = dto.mode ?? 'replace';
+    const keepManual = dto.keepManual ?? true;
+    const existing = await this.prisma.arenaTestCase.findMany({
+      where: { problemId: id },
+      orderBy: { order: 'asc' },
+    });
+    const keptExisting =
+      mode === 'append'
+        ? existing
+        : keepManual
+          ? existing.filter((t) => this.isManualTestRow(t, problem))
+          : [];
+
+    const exampleKeys = new Set(
+      this.examplesOf(problem).map((ex) => this.judge.normalizeOutput(ex.input)),
+    );
+    const keptKeys = new Set(keptExisting.map((t) => this.judge.normalizeOutput(t.input)));
+    const seenNew = new Set<string>();
+    const normalizedInputs: GeneratedInputSpec[] = [];
+
+    for (let i = 0; i < dto.inputs.length; i++) {
+      const item = dto.inputs[i];
+      if (typeof item.input !== 'string' || item.input.length > ARENA_MAX_IO_CHARS) {
+        throw new BadRequestException(`Hidden test #${i + 1} exceeds ${ARENA_MAX_IO_CHARS} characters.`);
+      }
+      const key = this.judge.normalizeOutput(item.input);
+      if (!key) {
+        throw new BadRequestException(`Hidden test #${i + 1} cannot be empty.`);
+      }
+      if (exampleKeys.has(key)) {
+        throw new BadRequestException(`Hidden test #${i + 1} duplicates a public example.`);
+      }
+      if (seenNew.has(key)) {
+        throw new BadRequestException(`Hidden test #${i + 1} is duplicated in the selection.`);
+      }
+      if (keptKeys.has(key)) {
+        throw new BadRequestException(
+          `Hidden test #${i + 1} duplicates an existing test that is being kept. Switch to Replace or remove duplicates.`,
+        );
+      }
+      seenNew.add(key);
+      normalizedInputs.push({
+        input: item.input,
+        kind: item.kind,
+        check_brute: Boolean(item.checkBrute),
+      });
+    }
+
+    if (normalizedInputs.length === 0) {
+      throw new BadRequestException('Select at least one hidden test to save.');
+    }
+    if (keptExisting.length + normalizedInputs.length > ARENA_MAX_HIDDEN_TESTS) {
+      throw new BadRequestException(
+        `Saving ${normalizedInputs.length} test(s) alongside ${keptExisting.length} kept test(s) exceeds the maximum of ${ARENA_MAX_HIDDEN_TESTS} hidden tests per problem.`,
+      );
+    }
+
+    // Server-side authoritative validation & expectedOutput computation.
+    const validation = await this.validateHiddenTestsWithJudge(
+      problem,
+      referenceSolution,
+      bruteForceSolution,
+      normalizedInputs,
+    );
+    if (validation.status === 'failed') {
+      await this.prisma.arenaProblem.update({
+        where: { id },
+        data: {
+          validationStatus: 'failed',
+          validationError: validation.error,
+        },
+      });
+      throw new BadRequestException(validation.error);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const current = await tx.arenaProblem.findUnique({ where: { id } });
+      if (!current) throw new NotFoundException('Arena problem not found.');
+      if (current.status !== ArenaProblemStatus.DRAFT) {
+        throw new ConflictException('Unpublish the problem before modifying tests.');
+      }
+      if (await tx.arenaProblemAttempt.count({ where: { problemId: id } })) {
+        throw new ConflictException('Students already attempted this problem; its hidden tests are locked.');
+      }
+
+      if (mode === 'replace') {
+        if (keepManual) {
+          const deleteIds = existing
+            .filter((t) => !this.isManualTestRow(t, current))
+            .map((t) => t.id);
+          if (deleteIds.length > 0) {
+            await tx.arenaTestCase.deleteMany({
+              where: { problemId: id, id: { in: deleteIds } },
+            });
+          }
+        } else {
+          await tx.arenaTestCase.deleteMany({ where: { problemId: id } });
+        }
+      }
+
+      const surviving = await tx.arenaTestCase.findMany({
+        where: { problemId: id },
+        select: { order: true },
+      });
+      let nextOrder = Math.max(-1, ...surviving.map((t) => t.order)) + 1;
+
+      for (const test of validation.tests) {
+        await tx.arenaTestCase.create({
+          data: {
+            problemId: id,
+            order: nextOrder++,
+            kind: test.kind,
+            input: test.input,
+            expectedOutput: test.expectedOutput,
+          },
+        });
+      }
+
+      await tx.arenaProblem.update({
+        where: { id },
+        data: {
+          referenceSolution,
+          bruteForceSolution,
+          validationStatus: 'validated',
+          validationError: null,
+        },
+      });
+
+      await tx.adminAuditLog.create({
+        data: {
+          adminId,
+          action: 'ARENA_HIDDEN_TESTS_GENERATED_SAVED',
+          metadata: {
+            problemId: id,
+            mode,
+            keepManual,
+            savedCount: validation.tests.length,
+            keptCount: surviving.length,
+            totalCount: surviving.length + validation.tests.length,
+          },
+        },
+      });
+    });
+
     return this.getForAdmin(id);
   }
 
@@ -1023,6 +1309,397 @@ export class ArenaProblemsService {
       submissionCount: attempt?.submissionCount ?? 0,
       lastVerdict: attempt?.lastVerdict ?? null,
       hintPenaltyRate: HINT_PENALTY_RATE,
+    };
+  }
+
+  private hiddenTestStatusOf(
+    validationStatus: string | null | undefined,
+    hiddenTestCount: number,
+  ): 'none' | 'failed' | 'validated' | 'manual' {
+    if (validationStatus === 'failed') return 'failed';
+    if (hiddenTestCount === 0) return 'none';
+    if (validationStatus === 'validated') return 'validated';
+    return 'manual';
+  }
+
+  private isManualTestRow(
+    test: { kind: string },
+    problem: { validationStatus?: string | null; referenceSolution?: string | null },
+  ): boolean {
+    if (test.kind === 'manual') return true;
+    return !problem.referenceSolution && problem.validationStatus !== 'validated';
+  }
+
+  private async assertEditableHiddenTests(id: string) {
+    const problem = await this.findProblemOrThrow(id);
+    if (problem.status !== ArenaProblemStatus.DRAFT) {
+      throw new ConflictException('Unpublish the problem before modifying tests.');
+    }
+    if (await this.prisma.arenaProblemAttempt.count({ where: { problemId: id } })) {
+      throw new ConflictException('Students already attempted this problem; its hidden tests are locked.');
+    }
+    return problem;
+  }
+
+  private resolveInputGeneratorPath(): string {
+    const candidates = [
+      process.env.ARENA_INPUT_GENERATOR_PATH,
+      path.resolve(process.cwd(), '..', 'ai', 'generate_arena_inputs.py'),
+      path.resolve(process.cwd(), 'ai', 'generate_arena_inputs.py'),
+    ].filter((p): p is string => Boolean(p));
+
+    const found = candidates.find((p) => fs.existsSync(p));
+    if (!found) {
+      throw new ServiceUnavailableException(
+        'Input generator script (ai/generate_arena_inputs.py) was not found.',
+      );
+    }
+    return found;
+  }
+
+  /** Runs ONLY the trusted stdlib-only input generator script (-I isolated). */
+  private runArenaInputGenerator(payload: Record<string, unknown>): Promise<{
+    ok: boolean;
+    error?: string;
+    inputs: GeneratedInputSpec[];
+    warnings?: string[];
+  }> {
+    const scriptPath = this.resolveInputGeneratorPath();
+
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.env.PYTHON_BIN || 'python', ['-I', scriptPath], {
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        done(() =>
+          reject(new BadRequestException('Input generator timed out. Reduce input sizes and try again.')),
+        );
+      }, INPUT_GENERATOR_TIMEOUT_MS);
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (stdout.length + chunk.length > INPUT_GENERATOR_MAX_STDOUT) {
+          child.kill('SIGKILL');
+          done(() =>
+            reject(new BadRequestException('Generated inputs exceeded the maximum allowed size.')),
+          );
+          return;
+        }
+        stdout += chunk.toString('utf-8');
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderr.length < 4000) stderr += chunk.toString('utf-8');
+      });
+
+      child.on('error', (err) => {
+        done(() =>
+          reject(
+            new ServiceUnavailableException(
+              `Could not start Python input generator: ${err.message}`,
+            ),
+          ),
+        );
+      });
+
+      child.on('close', () => {
+        done(() => {
+          const line = stdout
+            .split(/\r?\n/)
+            .reverse()
+            .find((l) => l.startsWith(INPUT_GENERATOR_PREFIX));
+          if (!line) {
+            reject(
+              new BadRequestException(
+                stderr.trim() || 'Input generator did not return a valid result.',
+              ),
+            );
+            return;
+          }
+          try {
+            resolve(JSON.parse(line.slice(INPUT_GENERATOR_PREFIX.length)));
+          } catch {
+            reject(new BadRequestException('Failed to parse input generator output.'));
+          }
+        });
+      });
+
+      child.stdin.write(JSON.stringify(payload));
+      child.stdin.end();
+    });
+  }
+
+  private formatExecFailure(
+    label: string,
+    res: { status: string; compileError?: string | null; stderr?: string | null },
+  ): string {
+    if (res.status === 'COMPILATION_ERROR') {
+      return `${label} failed with Syntax/Compilation Error: ${(res.compileError || '').slice(0, 400)}`;
+    }
+    if (res.status === 'TIME_LIMIT_EXCEEDED') {
+      return `${label} exceeded the time limit (TLE).`;
+    }
+    return `${label} failed with Runtime Error: ${(res.stderr || res.status).slice(0, 400)}`;
+  }
+
+  private previewSnippet(text: string): string {
+    const clean = text.replace(/\r\n/g, '\n');
+    return clean.length > 180 ? `${clean.slice(0, 180)}…` : clean;
+  }
+
+  /**
+   * Executes admin-supplied Python solutions exclusively inside Judge0 via
+   * JudgeService.executeBatch following the exact 3-step validation logic in
+   * ai/arena_tests.py (examples -> brute-force cross-check -> full hidden set).
+   */
+  private async validateHiddenTestsWithJudge(
+    problem: ArenaProblem,
+    referenceSolution: string,
+    bruteForceSolution: string | null,
+    inputs: GeneratedInputSpec[],
+  ): Promise<{
+    status: 'validated' | 'failed';
+    stage: 'examples' | 'brute_force' | 'hidden' | 'done';
+    error: string | null;
+    tests: Array<{
+      input: string;
+      expectedOutput: string;
+      kind: 'edge' | 'random' | 'large';
+      checkBrute: boolean;
+    }>;
+    summary: ValidationSummary;
+  }> {
+    const examples = this.examplesOf(problem);
+    const timeLimit = Math.min(Math.max(parseFloat(problem.timeLimit || '') || 2, 1), 5);
+    const memoryLimit = Math.min(Math.max(parseInt(problem.memoryLimit || '', 10) || 128, 64), 256);
+
+    const bruteIndices = bruteForceSolution
+      ? inputs
+          .map((item, idx) => (item.check_brute ? idx : -1))
+          .filter((idx) => idx >= 0)
+          .slice(0, ARENA_MAX_BRUTE_CHECKS)
+      : [];
+    const bruteIndexSet = new Set(bruteIndices);
+    const plannedExecutions =
+      examples.length +
+      inputs.length +
+      (bruteForceSolution ? examples.length + bruteIndices.length : 0);
+
+    const summary: ValidationSummary = {
+      total: inputs.length,
+      edge: inputs.filter((t) => t.kind === 'edge').length,
+      random: inputs.filter((t) => t.kind === 'random').length,
+      large: inputs.filter((t) => t.kind === 'large').length,
+      bruteChecked: bruteForceSolution ? examples.length + bruteIndices.length : 0,
+    };
+
+    const fail = (stage: 'examples' | 'brute_force' | 'hidden', error: string) => ({
+      status: 'failed' as const,
+      stage,
+      error,
+      tests: [],
+      summary,
+    });
+
+    if (inputs.length === 0) {
+      return fail('hidden', 'No hidden test inputs were provided.');
+    }
+    if (inputs.length > ARENA_MAX_HIDDEN_TESTS) {
+      return fail('hidden', `Maximum ${ARENA_MAX_HIDDEN_TESTS} hidden tests per problem.`);
+    }
+    if (plannedExecutions > ARENA_MAX_EXECUTIONS) {
+      return fail(
+        'hidden',
+        `Validation requires ${plannedExecutions} executions, exceeding the safe limit of ${ARENA_MAX_EXECUTIONS}. Reduce the test count.`,
+      );
+    }
+
+    // 1. Reference solution must reproduce every visible example.
+    if (examples.length > 0) {
+      const exampleRuns = await this.judge.executeBatch(
+        referenceSolution,
+        'python',
+        examples.map((ex) => ex.input),
+        timeLimit,
+        memoryLimit,
+      );
+      for (let i = 0; i < examples.length; i++) {
+        const res = exampleRuns[i];
+        if (!res || res.status !== 'SUCCESS') {
+          return fail(
+            'examples',
+            res
+              ? this.formatExecFailure(`Reference solution on example ${i + 1}`, res)
+              : `Reference solution produced no result on example ${i + 1}.`,
+          );
+        }
+        if ((res.stdout || '').length > ARENA_MAX_IO_CHARS) {
+          return fail(
+            'examples',
+            `Reference solution output on example ${i + 1} exceeded ${ARENA_MAX_IO_CHARS} characters.`,
+          );
+        }
+        const actual = this.judge.normalizeOutput(res.stdout);
+        const expected = this.judge.normalizeOutput(examples[i].output);
+        if (actual !== expected) {
+          return fail(
+            'examples',
+            `Example ${i + 1} disagrees with the reference solution: expected ${JSON.stringify(expected)}, reference printed ${JSON.stringify(actual)}.`,
+          );
+        }
+      }
+    }
+
+    const refOutputsByIndex = new Map<number, string>();
+
+    // 2. Brute-force cross-check on visible examples and small hidden inputs.
+    if (bruteForceSolution) {
+      const smallHiddenStdins = bruteIndices.map((idx) => inputs[idx].input);
+      const bruteStdins = [...examples.map((ex) => ex.input), ...smallHiddenStdins];
+
+      const [refSmallRuns, bruteRuns] = await Promise.all([
+        smallHiddenStdins.length > 0
+          ? this.judge.executeBatch(
+              referenceSolution,
+              'python',
+              smallHiddenStdins,
+              timeLimit,
+              memoryLimit,
+            )
+          : Promise.resolve([]),
+        bruteStdins.length > 0
+          ? this.judge.executeBatch(
+              bruteForceSolution,
+              'python',
+              bruteStdins,
+              timeLimit,
+              memoryLimit,
+            )
+          : Promise.resolve([]),
+      ]);
+
+      // Check brute force on examples (reference already matched examples above).
+      for (let i = 0; i < examples.length; i++) {
+        const bRes = bruteRuns[i];
+        if (!bRes || bRes.status !== 'SUCCESS') {
+          return fail(
+            'brute_force',
+            bRes
+              ? this.formatExecFailure(`Brute-force solution on example ${i + 1}`, bRes)
+              : `Brute-force solution produced no result on example ${i + 1}.`,
+          );
+        }
+        if ((bRes.stdout || '').length > ARENA_MAX_IO_CHARS) {
+          return fail(
+            'brute_force',
+            `Brute-force output on example ${i + 1} exceeded ${ARENA_MAX_IO_CHARS} characters.`,
+          );
+        }
+        const expected = this.judge.normalizeOutput(examples[i].output);
+        const bruteOut = this.judge.normalizeOutput(bRes.stdout);
+        if (bruteOut !== expected) {
+          return fail(
+            'brute_force',
+            `Reference and brute-force disagree on example ${i + 1}: reference printed ${JSON.stringify(expected)} vs brute-force printed ${JSON.stringify(bruteOut)}.`,
+          );
+        }
+      }
+
+      // Check reference vs brute force on small generated/custom inputs.
+      for (let k = 0; k < bruteIndices.length; k++) {
+        const idx = bruteIndices[k];
+        const rRes = refSmallRuns[k];
+        const bRes = bruteRuns[examples.length + k];
+        if (!rRes || rRes.status !== 'SUCCESS') {
+          return fail(
+            'brute_force',
+            rRes
+              ? this.formatExecFailure(`Reference solution on cross-check input #${k + 1}`, rRes)
+              : `Reference solution produced no result on cross-check input #${k + 1}.`,
+          );
+        }
+        if (!bRes || bRes.status !== 'SUCCESS') {
+          return fail(
+            'brute_force',
+            bRes
+              ? this.formatExecFailure(`Brute-force solution on cross-check input #${k + 1}`, bRes)
+              : `Brute-force solution produced no result on cross-check input #${k + 1}.`,
+          );
+        }
+        if ((rRes.stdout || '').length > ARENA_MAX_IO_CHARS || (bRes.stdout || '').length > ARENA_MAX_IO_CHARS) {
+          return fail(
+            'brute_force',
+            `Output on cross-check input #${k + 1} exceeded ${ARENA_MAX_IO_CHARS} characters.`,
+          );
+        }
+        const refOut = this.judge.normalizeOutput(rRes.stdout);
+        const bruteOut = this.judge.normalizeOutput(bRes.stdout);
+        if (refOut !== bruteOut) {
+          return fail(
+            'brute_force',
+            `Reference and brute-force disagree on ${JSON.stringify(this.previewSnippet(inputs[idx].input))}: reference=${JSON.stringify(refOut)} vs brute-force=${JSON.stringify(bruteOut)}.`,
+          );
+        }
+        refOutputsByIndex.set(idx, refOut);
+      }
+    }
+
+    // 3. Execute reference solution on all remaining hidden inputs (including large stress cases).
+    const remainingIndices = inputs
+      .map((_, idx) => idx)
+      .filter((idx) => !refOutputsByIndex.has(idx));
+    if (remainingIndices.length > 0) {
+      const remainingRuns = await this.judge.executeBatch(
+        referenceSolution,
+        'python',
+        remainingIndices.map((idx) => inputs[idx].input),
+        timeLimit,
+        memoryLimit,
+      );
+      for (let k = 0; k < remainingIndices.length; k++) {
+        const idx = remainingIndices[k];
+        const res = remainingRuns[k];
+        if (!res || res.status !== 'SUCCESS') {
+          return fail(
+            'hidden',
+            res
+              ? this.formatExecFailure(`Reference solution on hidden test #${idx + 1}`, res)
+              : `Reference solution produced no result on hidden test #${idx + 1}.`,
+          );
+        }
+        if ((res.stdout || '').length > ARENA_MAX_IO_CHARS) {
+          return fail(
+            'hidden',
+            `Reference solution output on hidden test #${idx + 1} exceeded ${ARENA_MAX_IO_CHARS} characters.`,
+          );
+        }
+        refOutputsByIndex.set(idx, this.judge.normalizeOutput(res.stdout));
+      }
+    }
+
+    return {
+      status: 'validated',
+      stage: 'done',
+      error: null,
+      tests: inputs.map((item, idx) => ({
+        input: item.input,
+        expectedOutput: refOutputsByIndex.get(idx) ?? '',
+        kind: item.kind,
+        checkBrute: bruteIndexSet.has(idx),
+      })),
+      summary,
     };
   }
 

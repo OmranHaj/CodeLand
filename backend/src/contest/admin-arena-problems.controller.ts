@@ -25,6 +25,10 @@ import {
   SetArenaProblemXpDto,
 } from './dto/generate-arena-problem.dto.js';
 import { UpdateArenaProblemDto } from './dto/update-arena-problem.dto.js';
+import {
+  GenerateHiddenTestsDto,
+  SaveGeneratedHiddenTestsDto,
+} from './dto/generate-hidden-tests.dto.js';
 
 @Controller('admin/arena')
 @UseGuards(JwtAuthGuard, AdminGuard)
@@ -138,6 +142,26 @@ export class AdminArenaProblemsController {
    * Endpoint: GET /admin/arena/problems/:id
    * Full preview of a problem, including hint, image and generation metadata.
    */
+  @Post('problems/:id/hidden-tests/generate')
+  @HttpCode(HttpStatus.OK)
+  async generateHiddenTests(
+    @Request() req: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GenerateHiddenTestsDto,
+  ) {
+    return this.arenaProblemsService.generateAndValidateHiddenTests(req.user.id, id, dto);
+  }
+
+  @Post('problems/:id/hidden-tests/save')
+  @HttpCode(HttpStatus.OK)
+  async saveGeneratedHiddenTests(
+    @Request() req: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveGeneratedHiddenTestsDto,
+  ) {
+    return this.arenaProblemsService.saveGeneratedHiddenTests(req.user.id, id, dto);
+  }
+
   @Post('problems/:id/hidden-tests')
   @HttpCode(HttpStatus.OK)
   async addHiddenTest(@Request() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: any) {

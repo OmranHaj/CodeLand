@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  FlaskConical,
   Image as ImageIcon,
   Layers,
   RefreshCw,
@@ -26,6 +27,7 @@ import HubLayout from "../../components/Hub/HubLayout";
 import ArenaProblemView from "../../components/Arena/ArenaProblemView";
 import GenerateProblemModal from "../../components/Admin/GenerateProblemModal";
 import ArenaProblemEditModal from "../../components/Admin/ArenaProblemEditModal";
+import GenerateHiddenTestsModal from "../../components/Admin/GenerateHiddenTestsModal";
 import XpTierPicker from "../../components/Admin/XpTierPicker";
 import {
   addArenaHiddenTest,
@@ -62,6 +64,38 @@ const STAGE_TAGS = {
 };
 
 const LIVE_REGENERATE_MESSAGE = "This contest is live — regenerate it after it closes (20:00), so students keep their problems.";
+
+function hiddenTestBadge(problem) {
+  const count = problem.hiddenTestCount ?? problem.hiddenTests?.length ?? 0;
+  const status =
+    problem.hiddenTestStatus ||
+    (problem.validationStatus === "failed"
+      ? "failed"
+      : count === 0
+      ? "none"
+      : problem.validationStatus === "validated"
+      ? "validated"
+      : "manual");
+  if (status === "failed") {
+    return {
+      className: "arena-tests-failed",
+      label: count > 0 ? `Validation Failed · ${count} Hidden Tests` : "Validation Failed",
+    };
+  }
+  if (count === 0) {
+    return { className: "arena-tests-none", label: "No Hidden Tests" };
+  }
+  if (status === "validated") {
+    return {
+      className: "arena-tests-ok",
+      label: `Validated — ${count} Hidden Test${count === 1 ? "" : "s"}`,
+    };
+  }
+  return {
+    className: "arena-tests-manual",
+    label: `Manual Hidden Tests — ${count}`,
+  };
+}
 
 /** ISO -> value for <input type="datetime-local"> in the admin's local time. */
 function HiddenTestEditor({problem, onChange}) {
@@ -230,6 +264,7 @@ export default function AdminArenaProblems() {
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [generatingTestsFor, setGeneratingTestsFor] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
   const [contests, setContests] = useState([]);
   const [scheduleOpen, setScheduleOpen] = useState(null); // contest id
@@ -323,6 +358,27 @@ export default function AdminArenaProblems() {
       notify(err.message || "Could not open the preview.", "error");
     } finally {
       setPreviewLoading(false);
+    }
+  };
+
+  const openGenerateTests = async (target) => {
+    const id = typeof target === "string" ? target : target.id;
+    setBusyAction(`gen-tests-${id}`);
+    try {
+      const fresh = await fetchAdminArenaProblem(id);
+      if (fresh.status !== "DRAFT") {
+        notify("Unpublish this problem before generating hidden tests.", "error");
+        return;
+      }
+      if ((fresh.attemptCount ?? 0) > 0) {
+        notify("Students already attempted this problem; hidden tests are locked.", "error");
+        return;
+      }
+      setGeneratingTestsFor(fresh);
+    } catch (err) {
+      notify(err.message || "Could not load problem details.", "error");
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -689,7 +745,10 @@ export default function AdminArenaProblems() {
                     />
                   )}
 
-                  {set.problems.map((p) => (
+                  {set.problems.map((p) => {
+                    const badge = hiddenTestBadge(p);
+                    const canGenerateTests = p.status === "DRAFT" && (p.attemptCount ?? 0) === 0;
+                    return (
                     <article
                       key={p.id}
                       className="admin-lesson-card arena-problem-row"
@@ -703,6 +762,7 @@ export default function AdminArenaProblems() {
                             <span className={`admin-tag ${p.status === "PUBLISHED" ? "arena-live" : "draft"}`}>
                               {p.status === "PUBLISHED" ? "Published" : "Draft"}
                             </span>
+                            <span className={`admin-tag ${badge.className}`}>{badge.label}</span>
                           </div>
                           <div className="admin-lesson-meta">
                             <span className="arena-xp-chip">
@@ -719,6 +779,18 @@ export default function AdminArenaProblems() {
                         </div>
                       </div>
                       <div className="admin-lesson-right">
+                        {canGenerateTests && (
+                          <button
+                            type="button"
+                            className="admin-action-btn edit"
+                            onClick={() => openGenerateTests(p)}
+                            disabled={busyAction === `gen-tests-${p.id}`}
+                            title="Generate Hidden Tests / توليد الاختبارات المخفية"
+                          >
+                            <FlaskConical size={14} />
+                            <span>Generate Hidden Tests</span>
+                          </button>
+                        )}
                         <button type="button" className="admin-action-btn edit" onClick={() => openPreview(p.id)}>
                           <Eye size={14} />
                           <span>Preview</span>
@@ -743,7 +815,8 @@ export default function AdminArenaProblems() {
                         </button>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -816,28 +889,29 @@ export default function AdminArenaProblems() {
                   <div className="arena-side-card">
                     <h4>Hidden tests</h4>
                     <div className="arena-set-meta" style={{ marginTop: 0 }}>
-                      <span
-                        className={`admin-tag ${
-                          preview.validationStatus === "validated"
-                            ? "arena-live"
-                            : preview.validationStatus === "failed"
-                            ? "draft"
-                            : "modified"
-                        }`}
-                      >
-                        {preview.validationStatus === "validated"
-                          ? "✓ Validated"
-                          : preview.validationStatus === "failed"
-                          ? "✗ Validation failed"
-                          : "Not validated"}
+                      <span className={`admin-tag ${hiddenTestBadge(preview).className}`}>
+                        {hiddenTestBadge(preview).label}
                       </span>
-                      <span className="admin-tag custom">{preview.hiddenTests?.length ?? 0} hidden tests</span>
                     </div>
                     <p>
                       {preview.hiddenTests?.length
                         ? "Submissions must pass every hidden test. Verify manually entered expected outputs against the reference solution."
                         : "No hidden tests: submissions are judged on the visible examples only, so hardcoded answers could pass."}
                     </p>
+                    {preview.status === "DRAFT" && (preview.attemptCount ?? 0) === 0 ? (
+                      <button
+                        type="button"
+                        className="admin-btn secondary"
+                        style={{ width: "100%", marginTop: 10, justifyContent: "center" }}
+                        onClick={() => openGenerateTests(preview)}
+                        disabled={busyAction === `gen-tests-${preview.id}`}
+                      >
+                        <FlaskConical size={14} />
+                        <span>Generate Hidden Tests · توليد الاختبارات المخفية</span>
+                      </button>
+                    ) : preview.status === "DRAFT" ? (
+                      <p style={{ color: "#fbbf24" }}>Hidden tests are locked because students already attempted this problem.</p>
+                    ) : null}
                     {preview.validationError && <p style={{ color: "#fb7185" }}>{preview.validationError}</p>}
                     {preview.hiddenTests?.length > 0 && (
                       <details className="arena-raw">
@@ -849,7 +923,7 @@ export default function AdminArenaProblems() {
                         </pre>
                       </details>
                     )}
-                    <HiddenTestEditor key={preview.id} problem={preview} onChange={updated=>setPreview(current=>current?.id===updated.id ? updated : current)} />
+                    <HiddenTestEditor key={preview.id} problem={preview} onChange={applyUpdated} />
                     {preview.referenceSolution && (
                       <details className="arena-raw">
                         <summary>Reference solution (Python)</summary>
@@ -971,6 +1045,33 @@ export default function AdminArenaProblems() {
             setEditing(null);
             applyUpdated(saved);
             notify(`Saved changes to "${saved.title}".`);
+          }}
+        />
+      )}
+
+      {generatingTestsFor && (
+        <GenerateHiddenTestsModal
+          problem={generatingTestsFor}
+          onClose={() => setGeneratingTestsFor(null)}
+          onValidationFailed={(errMsg) => {
+            setPreview((prev) =>
+              prev && prev.id === generatingTestsFor.id
+                ? {
+                    ...prev,
+                    validationStatus: "failed",
+                    validationError: errMsg,
+                    hiddenTestStatus: "failed",
+                  }
+                : prev
+            );
+            load();
+          }}
+          onSaved={(updated) => {
+            setGeneratingTestsFor(null);
+            applyUpdated(updated);
+            notify(
+              `Saved ${updated.hiddenTestCount ?? updated.hiddenTests?.length ?? 0} validated hidden tests for "${updated.title}".`
+            );
           }}
         />
       )}
