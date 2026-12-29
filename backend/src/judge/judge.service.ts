@@ -13,7 +13,7 @@ import { SubmitCodeDto } from './dto/submit-code.dto.js';
 import { CreateTestCaseDto } from './dto/create-testcase.dto.js';
 import { AiJudgeDto } from './dto/ai-judge.dto.js';
 import { CURRICULUM_ASSESSMENTS } from '../learning/curriculum-assessments.js';
-import { algorithmTestSuite } from './algorithm-tests.js';
+import { algorithmTestSuite, type AlgorithmLanguage } from './algorithm-tests.js';
 import { SubmissionStatus } from '@prisma/client';
 import { spawn } from 'child_process';
 import path from 'path';
@@ -751,6 +751,21 @@ export class JudgeService {
   /**
    * Run AI Judge evaluation using ai/check_submit.py
    */
+  private resolveAlgoLanguage(requested?: string, fallback: string = 'cpp'): AlgorithmLanguage {
+    const key = (requested || fallback || 'cpp').trim().toLowerCase();
+    if (key === 'python' || key === 'py' || key === 'python3') return 'python';
+    if (key === 'javascript' || key === 'js' || key === 'node') return 'javascript';
+    return 'cpp';
+  }
+
+  private displayLanguageName(lang: string): string {
+    const key = (lang || '').trim().toLowerCase();
+    if (key === 'python' || key === 'py' || key === 'python3') return 'Python';
+    if (key === 'javascript' || key === 'js' || key === 'node') return 'JavaScript';
+    if (key === 'cpp' || key === 'c++') return 'C++';
+    return lang || 'Unknown';
+  }
+
   private inferLessonLanguage(levelSlug: string, lesson?: { blocks?: any }): string {
     const blocks = Array.isArray(lesson?.blocks) ? lesson.blocks : [];
     const task = blocks.find((b: any) => b?.type === 'coding-task');
@@ -944,6 +959,65 @@ export class JudgeService {
     }
   }
 
+  private async evaluateAlgoWithoutHiddenTests(
+    userId: string,
+    levelSlug: string,
+    unitSlug: string,
+    lesson: any,
+    dto: AiJudgeDto,
+  ) {
+    const lang = this.resolveAlgoLanguage(dto.language, 'cpp');
+    const langName = this.displayLanguageName(lang);
+    const isAuthored = Array.isArray(lesson?.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
+    const promptBase = isAuthored ? this.buildServerAuthoredPrompt(levelSlug, lesson) : dto.problemText;
+    const prompt = `${promptBase}\n\nSelected programming language: ${langName}`;
+    try {
+      const run = await this.executeCode(dto.studentCode, lang, dto.customInput || '');
+      if (run.status !== 'SUCCESS') {
+        const verdict = run.status === 'COMPILATION_ERROR' ? 'Compilation Error' : run.status === 'TIME_LIMIT_EXCEEDED' ? 'Time Limit Exceeded' : 'Run Time Error';
+        const detail = (run.compileError || run.stderr || verdict).slice(0, 2000);
+        const fallbackResult = {
+          verdict: verdict as Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>['verdict'],
+          failed_scenario: run.compileError || run.stderr || verdict,
+          feedback_en: `Your ${langName} code failed during execution with verdict: ${verdict}.`,
+          feedback_ar: `لم ينجح تنفيذ كود ${langName}: ${verdict}.`,
+        };
+        try {
+          const feedback = await this.evaluateAiSubmission({
+            ...dto,
+            language: lang,
+            problemText:
+              `${prompt}\n\n` +
+              `AUTHORITATIVE JUDGE VERDICT: ${verdict}\n` +
+              `Compiler/runtime output:\n${detail}\n` +
+              `Check whether the code matches ${langName} and explain the error in both English (feedback_en) and Arabic (feedback_ar). Do not override the verdict.`,
+          });
+          if (!feedback.judge_error) {
+            if (feedback.feedback_en?.trim()) fallbackResult.feedback_en = feedback.feedback_en.trim();
+            if (feedback.feedback_ar?.trim()) fallbackResult.feedback_ar = feedback.feedback_ar.trim();
+          }
+        } catch { /* fallback above suffices */ }
+        await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, 'execution-and-ai-review', fallbackResult);
+        return { ...fallbackResult, method: 'execution-and-ai-review' };
+      }
+      const aiResult = await this.evaluateAiSubmission({
+        ...dto,
+        language: lang,
+        problemText: `${prompt}\nObserved run output: ${run.stdout.slice(0, 2000)}`,
+      });
+      await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, 'execution-and-ai-review', aiResult);
+      return { ...aiResult, method: 'execution-and-ai-review' };
+    } catch {
+      return {
+        verdict: 'Run Time Error' as const,
+        failed_scenario: 'Execution service unavailable',
+        feedback_en: 'Could not reach the code execution service. Please try again.',
+        feedback_ar: 'تعذر الاتصال بمحرك التنفيذ. يرجى إعادة المحاولة.',
+        judge_error: true,
+      };
+    }
+  }
+
   /** Grade original curriculum against server-owned assignments; preserve the lesson-builder flow unless hidden tests are attached. */
   async evaluateCurriculumSubmission(userId: string, dto: AiJudgeDto) {
     const levelSlug = dto.levelId?.trim().toLowerCase();
@@ -969,11 +1043,19 @@ export class JudgeService {
       }
       const lesson = level.lessons.find((item) => item.slug === unitSlug);
       const hiddenTests = Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
-      if (!lesson || !hiddenTests.length) {
+      if (!lesson) {
+        return this.evaluateAiSubmission(dto);
+      }
+      if (!hiddenTests.length) {
+        if (levelSlug.startsWith('algo-') && dto.language) {
+          return this.evaluateAlgoWithoutHiddenTests(userId, levelSlug, unitSlug, lesson, dto);
+        }
         return this.evaluateAiSubmission(dto);
       }
       const isAuthored = Array.isArray(lesson.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
-      const language = this.inferLessonLanguage(levelSlug, lesson);
+      const language = levelSlug.startsWith('algo-') && dto.language
+        ? this.resolveAlgoLanguage(dto.language, this.inferLessonLanguage(levelSlug, lesson))
+        : this.inferLessonLanguage(levelSlug, lesson);
       const prompt = isAuthored ? this.buildServerAuthoredPrompt(levelSlug, lesson) : dto.problemText;
       let method: string;
       let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
@@ -985,12 +1067,12 @@ export class JudgeService {
           hiddenTests.map((t: any) => t.input),
           (i) => hiddenTests[i].expectedOutput,
           prompt,
-          dto,
+          { ...dto, language },
           { hideTestNumbers: true },
         );
       } else {
         method = 'ai-hidden-tests';
-        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, dto);
+        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, { ...dto, language });
       }
       await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, method, result);
       return { ...result, method };
@@ -1003,8 +1085,15 @@ export class JudgeService {
     const isAuthored = Array.isArray(lesson?.blocks) && lesson.blocks.some((block: any) => block?.type === 'lesson-builder');
     if (isAuthored) {
       const hiddenTests = Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
-      if (!hiddenTests.length) return this.evaluateAiSubmission(dto);
-      const language = this.inferLessonLanguage(levelSlug, lesson);
+      if (!hiddenTests.length) {
+        if (levelSlug.startsWith('algo-') && dto.language) {
+          return this.evaluateAlgoWithoutHiddenTests(userId, levelSlug, unitSlug, lesson, dto);
+        }
+        return this.evaluateAiSubmission(dto);
+      }
+      const language = levelSlug.startsWith('algo-') && dto.language
+        ? this.resolveAlgoLanguage(dto.language, this.inferLessonLanguage(levelSlug, lesson))
+        : this.inferLessonLanguage(levelSlug, lesson);
       const prompt = this.buildServerAuthoredPrompt(levelSlug, lesson);
       let method: string;
       let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
@@ -1016,37 +1105,43 @@ export class JudgeService {
           hiddenTests.map((t: any) => t.input),
           (i) => hiddenTests[i].expectedOutput,
           prompt,
-          dto,
+          { ...dto, language },
           { hideTestNumbers: true },
         );
       } else {
         method = 'ai-hidden-tests';
-        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, dto);
+        result = await this.evaluateAiWithHiddenTests(prompt, hiddenTests, { ...dto, language });
       }
       await this.persistCurriculumAttempt(userId, levelSlug, unitSlug, 'lesson', dto.studentCode, method, result);
       return { ...result, method };
     }
     if (!(assessment.kind === 'lesson' ? lesson : challenge)) throw new NotFoundException('Curriculum unit is not published.');
-    const suite = levelSlug.startsWith('algo-') ? algorithmTestSuite(unitSlug, dto.studentCode) : null;
+    const executionLanguage = levelSlug.startsWith('algo-')
+      ? this.resolveAlgoLanguage(dto.language, assessment.language)
+      : assessment.language;
+    const suite = levelSlug.startsWith('algo-') ? algorithmTestSuite(unitSlug, dto.studentCode, executionLanguage as AlgorithmLanguage) : null;
     const lessonHiddenTests = assessment.kind === 'lesson' && Array.isArray((lesson as any)?.testCases) ? (lesson as any).testCases : [];
-    const useSuite = !!suite && !(lessonHiddenTests.length > 0 && /\bint\s+main\s*\(/.test(dto.studentCode));
+    const useSuite = !!suite && !(lessonHiddenTests.length > 0 && executionLanguage === 'cpp' && /\bint\s+main\s*\(/.test(dto.studentCode));
     const tests = !useSuite ? (assessment.kind === 'challenge' ? challenge?.testCases || [] : lessonHiddenTests) : [];
     let method = 'ai-review';
     let result: Awaited<ReturnType<JudgeService['evaluateAiSubmission']>>;
     if (useSuite || tests.length) {
-      if (!useSuite && assessment.kind === 'lesson' && !this.shouldRunHiddenTestsWithExecutor(assessment.language, dto.studentCode)) {
+      if (!useSuite && assessment.kind === 'lesson' && !this.shouldRunHiddenTestsWithExecutor(executionLanguage, dto.studentCode)) {
         method = 'ai-hidden-tests';
-        result = await this.evaluateAiWithHiddenTests(assessment.prompt, tests, dto);
+        result = await this.evaluateAiWithHiddenTests(assessment.prompt, tests, { ...dto, language: executionLanguage });
       } else {
         method = 'execution-tests';
         const inputs = useSuite ? suite!.inputs : tests.map((test: any) => test.input);
+        const promptWithLang = levelSlug.startsWith('algo-')
+          ? `${assessment.prompt}\n\nSelected programming language: ${this.displayLanguageName(executionLanguage)}`
+          : assessment.prompt;
         result = await this.runExecutionTestsWithFeedback(
           useSuite ? suite!.code : dto.studentCode,
-          assessment.language,
+          executionLanguage,
           inputs,
           (i) => (useSuite ? suite!.expected : tests[i].expectedOutput),
-          assessment.prompt,
-          dto,
+          promptWithLang,
+          { ...dto, language: executionLanguage },
           {
             timeLimit: challenge?.timeLimit,
             memoryLimit: challenge?.memoryLimit,
@@ -1208,6 +1303,7 @@ export class JudgeService {
       const payload = JSON.stringify({
         problem_text: dto.problemText,
         student_code: dto.studentCode,
+        expected_language: dto.language || undefined,
       });
 
       pythonProcess.stdin.end(payload, 'utf-8');

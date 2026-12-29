@@ -279,4 +279,132 @@ describe('JudgeService.submitChallenge XP', () => {
       }),
     );
   });
+
+  it('executes Python and JavaScript algorithm submissions in the selected language and forwards language to Gemini', async () => {
+    prisma.level = {
+      findUnique: vi.fn().mockResolvedValue({
+        status: 'published',
+        lessons: [{ slug: 'arr-traversal', blocks: [] }],
+        challenges: [],
+      }),
+    };
+    prisma.curriculumAttempt = { create: vi.fn().mockResolvedValue({ id: 'att-py' }) };
+    const batch = vi.spyOn(service, 'executeBatch').mockImplementation(async (code) => {
+      const marker = code.match(/\+ "([a-f0-9-]+)"/)?.[1] || code.match(/\+ '([a-f0-9-]+)'/)?.[1] || '';
+      return [0, 1, 2].map(() => ({
+        status: 'SUCCESS',
+        stdout: '1' + marker,
+        stderr: '',
+        compileError: null,
+        executionTime: '0.01s',
+        engine: 'judge0',
+      }));
+    });
+    const ai = vi.spyOn(service, 'evaluateAiSubmission').mockResolvedValue({
+      verdict: 'Accepted',
+      failed_scenario: 'None',
+      feedback_en: 'Clean solution in the chosen language.',
+      feedback_ar: 'حل صحيح باللغة المختارة.',
+    });
+
+    const pyRes = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'algo-arrays',
+      lessonId: 'arr-traversal',
+      language: 'python',
+      studentCode: 'def accessLocker(lockers, index):\n    return lockers[index]',
+      problemText: 'client text',
+    });
+    expect(pyRes.verdict).toBe('Accepted');
+    expect(batch).toHaveBeenLastCalledWith(
+      expect.stringContaining('def accessLocker'),
+      'python',
+      ['0', '1', '2'],
+      undefined,
+      undefined,
+    );
+    expect(ai).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        language: 'python',
+        problemText: expect.stringContaining('Selected programming language: Python'),
+      }),
+    );
+
+    const jsRes = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'algo-arrays',
+      lessonId: 'arr-traversal',
+      language: 'javascript',
+      studentCode: 'function accessLocker(lockers, index) { return lockers[index]; }',
+      problemText: 'client text',
+    });
+    expect(jsRes.verdict).toBe('Accepted');
+    expect(batch).toHaveBeenLastCalledWith(
+      expect.stringContaining('function accessLocker'),
+      'javascript',
+      ['0', '1', '2'],
+      undefined,
+      undefined,
+    );
+    expect(ai).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        language: 'javascript',
+        problemText: expect.stringContaining('Selected programming language: JavaScript'),
+      }),
+    );
+  });
+
+  it('executes authored algorithm lessons in the selected language before Gemini review', async () => {
+    prisma.level = {
+      findUnique: vi.fn().mockResolvedValue({
+        status: 'published',
+        lessons: [
+          {
+            slug: 'bfs-3d-rescue-mission',
+            title: 'BFS Rescue',
+            description: 'Print shortest steps',
+            blocks: [
+              { id: 'lesson-builder', type: 'lesson-builder', version: 1 },
+              {
+                id: 't1',
+                type: 'coding-task',
+                language: 'cpp',
+                content: 'Print 3',
+                starterCode: 'int main(){}',
+                referenceCode: 'int main(){}',
+              },
+            ],
+            testCases: [],
+          },
+        ],
+        challenges: [],
+      }),
+    };
+    prisma.curriculumAttempt = { create: vi.fn().mockResolvedValue({ id: 'att-auth' }) };
+    const exec = vi.spyOn(service, 'executeCode').mockResolvedValue({
+      status: 'COMPILATION_ERROR',
+      stdout: '',
+      stderr: '',
+      compileError: 'SyntaxError: invalid syntax',
+      executionTime: '0.02s',
+      engine: 'judge0',
+    } as any);
+    const ai = vi.spyOn(service, 'evaluateAiSubmission').mockResolvedValue({
+      verdict: 'Accepted',
+      failed_scenario: 'override attempt',
+      feedback_en: 'Write valid Python instead of C++.',
+      feedback_ar: 'اكتب كود بايثون صحيح بدل C++.',
+    });
+
+    const res = await service.evaluateCurriculumSubmission('student-1', {
+      levelId: 'algo-graphs',
+      lessonId: 'bfs-3d-rescue-mission',
+      language: 'python',
+      studentCode: '#include <iostream>\nint main(){}',
+      problemText: 'client text',
+    });
+
+    expect(exec).toHaveBeenCalledWith('#include <iostream>\nint main(){}', 'python', '');
+    expect(res.verdict).toBe('Compilation Error');
+    expect(res.feedback_en).toBe('Write valid Python instead of C++.');
+    expect(ai).toHaveBeenCalledWith(expect.objectContaining({ language: 'python' }));
+  });
 });

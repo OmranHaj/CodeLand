@@ -1,4 +1,4 @@
-import { apiRequest } from "./api";
+import { apiRequest } from "./api.js";
 
 /**
  * 1. POST /judge/run-custom
@@ -53,7 +53,7 @@ export async function submitChallengeCode(challengeId, { code, language = "cpp" 
  * Evaluate student code using AI judge (ai/check_submit.py)
  * @param {{ problemText: string, studentCode: string, lessonId?: string, levelId?: string }} param0
  */
-export async function submitWithAiJudge({ problemText, studentCode, lessonId, levelId, customInput }) {
+export async function submitWithAiJudge({ problemText, studentCode, lessonId, levelId, customInput, language }) {
   return await apiRequest("/judge/ai-submit", {
     method: "POST",
     body: JSON.stringify({
@@ -62,6 +62,7 @@ export async function submitWithAiJudge({ problemText, studentCode, lessonId, le
       lessonId: lessonId ? String(lessonId) : undefined,
       levelId: levelId ? String(levelId) : undefined,
       customInput: customInput === undefined ? undefined : String(customInput),
+      language: language ? String(language) : undefined,
     }),
   });
 }
@@ -93,8 +94,10 @@ export async function fetchChallengeSubmissions(challengeId) {
  * @param {string} code
  * @returns {boolean}
  */
-export function detectCodeNeedsInput(code = "") {
+export function detectCodeNeedsInput(code = "", language = "cpp") {
   if (!code || typeof code !== "string") return false;
+  if (language === "python") return /\binput\s*\(|\bsys\.stdin\b/.test(code);
+  if (language === "javascript") return /\b(process\.stdin|readline|fs\.readFileSync\s*\(\s*0|prompt\s*\()/.test(code);
   return /\b(std::)?cin\s*>>|\b(std::)?cin\.|\bgetline\s*\(|\bscanf\s*\(|\b(std::)?cin\b/.test(code);
 }
 
@@ -198,18 +201,98 @@ export function checkCppValidation(code = "", stdout = "", validation = []) {
 }
 
 /**
- * Pure C++ execution runner (Run mode - no validation, no mission check)
- * @param {{ code: string, customInput?: string }} param0
+ * VS Code-style Run flow for batch executors (Judge0 / Wandbox):
+ * 1. If the user supplied stdin (customInput or overrideInput), run directly.
+ * 2. If the code does not read stdin, run directly.
+ * 3. If the code reads stdin and input is empty, probe once with "" FIRST so syntax/compile
+ *    errors appear immediately; only prompt for stdin after syntax passes.
  */
-export async function runCppExecution({ code, customInput = "" }) {
+export async function runVsCodeStyle({
+  code,
+  language = "cpp",
+  customInput = "",
+  overrideInput = null,
+}) {
+  const inputToUse = overrideInput !== null ? overrideInput : customInput;
+  const needsInput = detectCodeNeedsInput(code, language);
+
+  if (!needsInput || inputToUse.trim() || overrideInput !== null) {
+    const result = await runCustomCode({ code, language, customInput: inputToUse || "" });
+    const isScriptSyntaxErr =
+      result.status === "RUNTIME_ERROR" &&
+      ((language === "python" && /\b(SyntaxError|IndentationError|TabError)\b/.test(result.stderr || "")) ||
+        (language === "javascript" && /\bSyntaxError\b/.test(result.stderr || "")));
+    if (isScriptSyntaxErr) {
+      return {
+        ...result,
+        status: "COMPILATION_ERROR",
+        compileError: result.compileError || result.stderr,
+      };
+    }
+    return result;
+  }
+
+  const probe = await runCustomCode({ code, language, customInput: "" });
+  if (probe.status === "COMPILATION_ERROR" || probe.status === "TIME_LIMIT_EXCEEDED") {
+    return probe;
+  }
+  const isScriptSyntaxErr =
+    (language === "python" && /\b(SyntaxError|IndentationError|TabError)\b/.test(probe.stderr || "")) ||
+    (language === "javascript" && /\bSyntaxError\b/.test(probe.stderr || ""));
+  if (isScriptSyntaxErr) {
+    return {
+      ...probe,
+      status: "COMPILATION_ERROR",
+      compileError: probe.compileError || probe.stderr,
+    };
+  }
+
+  return {
+    status: "WAITING_FOR_INPUT",
+    stdout: probe.stdout || "",
+    stderr: "",
+    compileError: null,
+    executionTime: probe.executionTime || null,
+    waitingForInput: true,
+  };
+}
+
+/**
+ * Pure C++ execution runner (Run mode - no validation, no mission check)
+ * @param {{ code: string, customInput?: string, overrideInput?: string|null, interactive?: boolean }} param0
+ */
+export async function runCppExecution({
+  code,
+  customInput = "",
+  overrideInput = null,
+  interactive = false,
+}) {
   try {
-    const result = await runCustomCode({ code, language: "cpp", customInput });
+    const result = interactive
+      ? await runVsCodeStyle({ code, language: "cpp", customInput, overrideInput })
+      : await runCustomCode({ code, language: "cpp", customInput });
+    if (result.status === "WAITING_FOR_INPUT") {
+      return {
+        connected: true,
+        success: false,
+        waitingForInput: true,
+        status: "WAITING_FOR_INPUT",
+        output: result.stdout ? result.stdout.trimEnd().split("\n") : [],
+        stdout: result.stdout || "",
+        stderr: "",
+        compileError: null,
+        executionTime: result.executionTime || null,
+        error: null,
+        message: "Syntax OK — enter input (stdin) below and press Enter to run.",
+      };
+    }
     const isSuccess = result.status === "SUCCESS";
     const outputLines = result.stdout ? result.stdout.trim().split("\n") : [];
 
     return {
       connected: true,
       success: isSuccess,
+      waitingForInput: false,
       status: result.status,
       output: outputLines,
       stdout: result.stdout || "",
@@ -231,6 +314,7 @@ export async function runCppExecution({ code, customInput = "" }) {
     return {
       connected: false,
       success: false,
+      waitingForInput: false,
       status: "OFFLINE",
       output: [],
       error: err?.message || "Compiler unreachable",

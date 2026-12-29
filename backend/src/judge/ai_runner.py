@@ -29,8 +29,9 @@ def main():
         input_data = json.loads(raw_input)
         problem_text = input_data.get("problem_text") or input_data.get("problemText", "")
         student_code = input_data.get("student_code") or input_data.get("studentCode", "")
+        expected_language = input_data.get("expected_language") or input_data.get("language") or None
 
-        result = simple_ai_judge(problem_text, student_code)
+        result = simple_ai_judge(problem_text, student_code, expected_language=expected_language)
         print("__AI_JUDGE_RESULT__" + json.dumps(result, ensure_ascii=False))
     except Exception as e:
         error_result = {

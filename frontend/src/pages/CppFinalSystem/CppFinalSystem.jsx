@@ -131,8 +131,8 @@ function saveProgress(userId, progress) {
 import { runCppExecution, detectCodeNeedsInput, submitWithAiJudge } from "../../services/judgeService";
 import { buildLessonProblemText } from "../../services/aiJudgeHelper";
 
-async function runCppCode({ code, customInput = "" }) {
-  return await runCppExecution({ code, customInput });
+async function runCppCode({ code, customInput = "", overrideInput = null, interactive = false }) {
+  return await runCppExecution({ code, customInput, overrideInput, interactive });
 }
 
 /* ====================================================== */
@@ -549,28 +549,6 @@ function CppFinalSystem() {
 
     const inputToUse = overrideInput !== null ? overrideInput : customInput;
 
-    // If code has cin/scanf/getline and no input was provided yet, wait for input!
-    if (needsInput && !inputToUse.trim() && overrideInput === null) {
-      setWaitingForInput(true);
-      setLabTab("console");
-      setConsoleLines([
-        {
-          type: "system",
-          text: "CodeLand C++ Interactive Console",
-        },
-        {
-          type: "muted",
-          text: "Program requires standard input (cin >>). Waiting for input...",
-        },
-      ]);
-      setResult({
-        type: "waiting",
-        message: "Program is waiting for input (cin >>). Enter value(s) below to continue.",
-      });
-      triggerRobotReaction("idle");
-      return;
-    }
-
     setWaitingForInput(false);
     setRunning(true);
     setResult(null);
@@ -581,7 +559,24 @@ function CppFinalSystem() {
       const response = await runCppCode({
         code: editorCode,
         customInput: inputToUse,
+        overrideInput,
+        interactive: true,
       });
+
+      if (response.waitingForInput) {
+        setWaitingForInput(true);
+        setConsoleLines(
+          Array.isArray(response.output) && response.output.length
+            ? response.output.map((line) => ({ type: "output", text: String(line) }))
+            : [{ type: "muted", text: "Syntax OK — enter input (stdin) below and press Enter to run." }],
+        );
+        setResult({
+          type: "waiting",
+          message: response.message,
+        });
+        triggerRobotReaction("idle");
+        return;
+      }
 
       if (!response.connected) {
         setConsoleLines([

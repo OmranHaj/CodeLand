@@ -1,10 +1,11 @@
 import { algorithmSampleCode, getAlgorithmSampleInfo } from "../../services/algorithmSample";
+import { ALGO_LANGUAGES, getAlgorithmLessonCode } from "../../data/algorithmMultiLang";
 import { AuthoredBlocks } from "../../components/Learning/AuthoredLesson";
 import CustomVisualization from "../../components/Learning/CustomVisualization";
 import LessonAnimation from "../../components/Learning/animations/LessonAnimation";
 import { adaptAuthoredAlgorithmLesson, buildAuthoredProblemText, getAuthoredCodingTask, isAuthoredLesson } from "../../services/authoredLesson";
 import useAuthoredLessons from "../../hooks/useAuthoredLessons";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -34,7 +35,7 @@ import {
 } from "../../data/algorithmWorldLevels";
 import { userKey } from "../../services/learningHub";
 import { recordLessonCompletion, fetchStudentProgress } from "../../services/learningContentService";
-import { runCustomCode, detectCodeNeedsInput, submitWithAiJudge } from "../../services/judgeService";
+import { runCustomCode, runVsCodeStyle, detectCodeNeedsInput, submitWithAiJudge } from "../../services/judgeService";
 import LessonExplanationPanel from "../../components/Learning/LessonExplanationPanel";
 import AiVerdictCard from "../../components/Learning/AiVerdictCard";
 import styles from "./AlgorithmLab.module.css";
@@ -161,6 +162,15 @@ export default function AlgorithmLab() {
   const [quizIsCorrect, setQuizIsCorrect] = useState(false);
 
   // Code Playground State
+  const [selectedLanguage, setSelectedLanguage] = useState(() => {
+    try {
+      const saved = localStorage.getItem("codeland_algo_lang");
+      return ["cpp", "python", "javascript"].includes(saved) ? saved : "cpp";
+    } catch {
+      return "cpp";
+    }
+  });
+  const draftsRef = useRef({});
   const [userCode, setUserCode] = useState("");
   const [codeRunOutput, setCodeRunOutput] = useState(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -171,12 +181,16 @@ export default function AlgorithmLab() {
   const [aiVerdict, setAiVerdict] = useState(null);
 
   const needsInput = useMemo(
-    () => detectCodeNeedsInput(userCode),
-    [userCode],
+    () => detectCodeNeedsInput(userCode, selectedLanguage),
+    [userCode, selectedLanguage],
   );
 
   const rawLesson = currentSector.lessons[activeLessonIdx] || currentSector.lessons[0];
   const currentLesson = useMemo(() => adaptAuthoredAlgorithmLesson(rawLesson), [rawLesson]);
+  const lessonCode = useMemo(
+    () => getAlgorithmLessonCode(currentLesson, selectedLanguage),
+    [currentLesson, selectedLanguage],
+  );
   const authored = isAuthoredLesson(currentLesson);
   const codingTask = getAuthoredCodingTask(currentLesson);
   const authoredQuizzes = authored ? currentLesson.blocks.filter((block) => block.type === "quiz") : [];
@@ -184,12 +198,24 @@ export default function AlgorithmLab() {
   const [authoredSaving, setAuthoredSaving] = useState(false);
   const [authoredError, setAuthoredError] = useState("");
 
+  const handleLanguageChange = (nextLang) => {
+    if (nextLang === selectedLanguage) return;
+    draftsRef.current[`${currentLesson.id}:${selectedLanguage}`] = userCode;
+    setSelectedLanguage(nextLang);
+    setCodeRunOutput(null);
+    setAiVerdict(null);
+    try {
+      localStorage.setItem("codeland_algo_lang", nextLang);
+    } catch {
+      /* ignore storage errors */
+    }
+  };
+
   // Initialize/reset lesson-specific state
   useEffect(() => {
     setSelectedOption(null);
     setQuizSubmitted(false);
     setQuizIsCorrect(false);
-    setUserCode(currentLesson.starterCode || "");
     setCodeRunOutput(null);
     setAiVerdict(null);
     setCustomInput(currentLesson.sampleInput || "");
@@ -201,6 +227,16 @@ export default function AlgorithmLab() {
       `Welcome to the "${currentLesson.title}" lab! Check out the analogy and animation, then test your understanding!`
     );
   }, [currentLesson]);
+
+  // Swap editor starter code / saved draft when lesson or language changes
+  useEffect(() => {
+    const key = `${currentLesson.id}:${selectedLanguage}`;
+    setUserCode(
+      Object.prototype.hasOwnProperty.call(draftsRef.current, key)
+        ? draftsRef.current[key]
+        : lessonCode.starterCode || "",
+    );
+  }, [currentLesson.id, selectedLanguage, lessonCode.starterCode]);
 
   const completedLessons = worldProgress?.completedLessons || [];
 
@@ -299,46 +335,67 @@ export default function AlgorithmLab() {
     }
   };
 
+  const willWrapSample = (code, lang) => {
+    if (authored) return false;
+    if (lang === "python") return !/if\s+__name__\s*==\s*['"]__main__['"]/.test(code);
+    if (lang === "javascript") return !/\b(process\.stdin|readline)\b/.test(code);
+    return !/\bmain\s*\(/.test(code);
+  };
+
   const activeSampleInfo = useMemo(
-    () => (!authored && !/\bmain\s*\(/.test(userCode) ? getAlgorithmSampleInfo(currentLesson.id) : null),
-    [authored, userCode, currentLesson.id],
+    () => (willWrapSample(userCode, selectedLanguage) ? getAlgorithmSampleInfo(currentLesson.id, selectedLanguage) : null),
+    [authored, userCode, currentLesson.id, selectedLanguage],
   );
 
-  // Handle Code Playground Execution with real backend Judge API (Run Mode)
+  // Handle Code Playground Execution (VS Code-style: check syntax first, then prompt stdin if needed)
   const handleRunCode = async (overrideInput = null) => {
     if (isRunningCode) return;
 
     const inputToUse = overrideInput !== null ? overrideInput : customInput;
-    const runSample = !authored && !/\bmain\s*\(/.test(userCode) ? getAlgorithmSampleInfo(currentLesson.id) : null;
-
-    // If code has cin/scanf/getline and no input was provided yet, wait for input!
-    if (needsInput && !inputToUse.trim() && overrideInput === null) {
-      setShowCustomInput(true);
-      setRobotReaction("idle");
-      setRobotKey((prev) => prev + 1);
-      setRobotMessage("Your code contains cin >> input instructions! Please enter the input values below and click Run. ⌨️");
-      return;
-    }
+    const isFunctionOnly = willWrapSample(userCode, selectedLanguage);
 
     setIsRunningCode(true);
     setCodeRunOutput(null);
 
-    // If student code is a standalone function and currentLesson has main(), synthesize complete code
-    let codeToExecute = authored ? userCode : algorithmSampleCode(currentLesson.id, userCode);
-    if (authored && !codeToExecute.includes("main(") && currentLesson.cppCode && currentLesson.cppCode.includes("int main(")) {
-      const mainIdx = currentLesson.cppCode.indexOf("int main(");
-      if (mainIdx !== -1) {
-        const mainHarness = currentLesson.cppCode.slice(mainIdx);
-        codeToExecute = `${userCode}\n\n${mainHarness}`;
+    // Run the student's code directly (no hidden sample call or hidden output injected).
+    // For function-only C++ lessons without main(), append a no-op main() at the bottom so line numbers stay accurate.
+    let codeToExecute = userCode;
+    if (selectedLanguage === "cpp" && !/\bmain\s*\(/.test(userCode)) {
+      let suffix = "\nint main() { return 0; }\n";
+      if (currentLesson.id === "lst-reverse" && !/\b(?:struct|class)\s+ListNode\s*\{/.test(userCode)) {
+        codeToExecute = `struct ListNode { int val; ListNode* next; ListNode(int x): val(x), next(nullptr) {} };\n${userCode}${suffix}`;
+      } else if (currentLesson.id === "tre-structure-bst" && !/\b(?:struct|class)\s+TreeNode\s*\{/.test(userCode)) {
+        codeToExecute = `struct TreeNode { int val; TreeNode* left; TreeNode* right; TreeNode(int x): val(x), left(nullptr), right(nullptr) {} };\n${userCode}${suffix}`;
+      } else {
+        codeToExecute = `${userCode}${suffix}`;
       }
     }
 
     try {
-      const result = await runCustomCode({
+      const result = await runVsCodeStyle({
         code: codeToExecute,
-        language: "cpp",
+        language: selectedLanguage,
         customInput: inputToUse || "",
+        overrideInput,
       });
+
+      if (result.status === "WAITING_FOR_INPUT") {
+        setShowCustomInput(true);
+        setRobotReaction("idle");
+        setRobotKey((prev) => prev + 1);
+        setRobotMessage(`Syntax OK! Your ${lessonCode.label} code needs stdin input — enter it in the console below and press Enter.`);
+        setCodeRunOutput({
+          success: false,
+          waitingForInput: true,
+          status: "WAITING_FOR_INPUT",
+          stdout: result.stdout || "",
+          stderr: "",
+          compileError: null,
+          executionTime: result.executionTime || null,
+          sampleInfo: null,
+        });
+        return;
+      }
 
       const isSuccess = result.status === "SUCCESS";
       const isCompileError = result.status === "COMPILATION_ERROR";
@@ -347,11 +404,15 @@ export default function AlgorithmLab() {
       if (isSuccess) {
         setRobotReaction("happy");
         setRobotKey((prev) => prev + 1);
-        setRobotMessage("Code compiled and executed successfully! Output is displayed in the console below. 🚀✨");
+        setRobotMessage(
+          isFunctionOnly && !String(result.stdout || "").trim()
+            ? `Syntax OK! No main()/output statement yet — click "Run Sample" or add print/main() to see output.`
+            : "Code compiled and executed successfully! Output is displayed in the console below. 🚀✨",
+        );
       } else if (isCompileError) {
         setRobotReaction("sad");
         setRobotKey((prev) => prev + 1);
-        setRobotMessage("Compiler syntax error detected! Review the compiler errors in the console below to fix line issues. 🛠️");
+        setRobotMessage("Syntax / compilation error detected! Review the errors in the console below. 🛠️");
       } else if (isTimeLimit) {
         setRobotReaction("sad");
         setRobotKey((prev) => prev + 1);
@@ -364,16 +425,22 @@ export default function AlgorithmLab() {
 
       setCodeRunOutput({
         success: isSuccess,
-        status: result.status,
-        stdout: result.stdout,
+        waitingForInput: false,
+        status: isSuccess && isFunctionOnly && !String(result.stdout || "").trim() ? "SYNTAX OK" : result.status,
+        stdout:
+          result.stdout ||
+          (isSuccess && isFunctionOnly
+            ? `Syntax OK (${lessonCode.label}) — no output/main() call yet. Add print/console.log/main() to test custom I/O, or click "Run Sample".`
+            : ""),
         stderr: result.stderr,
         compileError: result.compileError,
         executionTime: result.executionTime,
-        sampleInfo: runSample,
+        sampleInfo: null,
       });
     } catch (err) {
       setCodeRunOutput({
         success: false,
+        waitingForInput: false,
         status: "RUNTIME_ERROR",
         stderr: err?.message || "Failed to reach compiler service.",
         compileError: null,
@@ -388,6 +455,54 @@ export default function AlgorithmLab() {
     }
   };
 
+  // Optional explicit sample runner for function-only algorithm lessons
+  const handleRunSample = async () => {
+    if (isRunningCode) return;
+    const runSample = getAlgorithmSampleInfo(currentLesson.id, selectedLanguage);
+    if (!runSample) return;
+
+    setIsRunningCode(true);
+    setCodeRunOutput(null);
+
+    try {
+      const result = await runCustomCode({
+        code: algorithmSampleCode(currentLesson.id, userCode, selectedLanguage),
+        language: selectedLanguage,
+        customInput: "",
+      });
+      const isSuccess = result.status === "SUCCESS";
+      setRobotReaction(isSuccess ? "happy" : "sad");
+      setRobotKey((prev) => prev + 1);
+      setRobotMessage(
+        isSuccess
+          ? "Sample test ran on the real compiler! Check output below."
+          : "Sample test failed — review the console output below.",
+      );
+      setCodeRunOutput({
+        success: isSuccess,
+        waitingForInput: false,
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        compileError: result.compileError,
+        executionTime: result.executionTime,
+        sampleInfo: runSample,
+      });
+    } catch (err) {
+      setCodeRunOutput({
+        success: false,
+        waitingForInput: false,
+        status: "RUNTIME_ERROR",
+        stderr: err?.message || "Failed to reach compiler service.",
+        compileError: null,
+        stdout: "",
+        executionTime: null,
+      });
+    } finally {
+      setIsRunningCode(false);
+    }
+  };
+
   /* AI SUBMISSION */
   const handleSubmitCode = async () => {
     if (isSubmittingCode || isRunningCode) return;
@@ -395,15 +510,18 @@ export default function AlgorithmLab() {
     setIsSubmittingCode(true);
     setAiVerdict(null);
 
-    const problemText = authored ? buildAuthoredProblemText(currentLesson, currentSector.title) : [
-      `Algorithm Sector: ${currentSector.title} (${currentSector.code})`,
-      `Lesson Title: ${currentLesson.title}`,
-      `Concept: ${currentLesson.concept}`,
-      `Analogy: ${currentLesson.analogyTitle} - ${currentLesson.analogyDescription}`,
-      `Time Complexity: ${currentLesson.timeComplexity}, Space Complexity: ${currentLesson.spaceComplexity}`,
-      currentLesson.task ? `Task: ${currentLesson.task}` : "",
-      `Reference Implementation:\n${currentLesson.cppCode || ""}`,
-    ].filter(Boolean).join("\n\n");
+    const problemText = authored
+      ? `${buildAuthoredProblemText(currentLesson, currentSector.title)}\n\nSelected Language: ${lessonCode.label}`
+      : [
+          `Algorithm Sector: ${currentSector.title} (${currentSector.code})`,
+          `Lesson Title: ${currentLesson.title}`,
+          `Selected Language: ${lessonCode.label}`,
+          `Concept: ${currentLesson.concept}`,
+          `Analogy: ${currentLesson.analogyTitle} - ${currentLesson.analogyDescription}`,
+          `Time Complexity: ${currentLesson.timeComplexity}, Space Complexity: ${currentLesson.spaceComplexity}`,
+          currentLesson.task ? `Task: ${currentLesson.task}` : "",
+          `Reference Implementation (${lessonCode.label}):\n${lessonCode.referenceCode || ""}`,
+        ].filter(Boolean).join("\n\n");
 
     try {
       const response = await submitWithAiJudge({
@@ -411,6 +529,7 @@ export default function AlgorithmLab() {
         studentCode: userCode,
         lessonId: currentLesson.id,
         levelId: currentSector.id,
+        language: selectedLanguage,
       });
 
       setAiVerdict(response);
@@ -472,8 +591,8 @@ export default function AlgorithmLab() {
   };
 
   const handleCopyCode = () => {
-    if (navigator.clipboard && currentLesson.cppCode) {
-      navigator.clipboard.writeText(currentLesson.cppCode);
+    if (navigator.clipboard && lessonCode.referenceCode) {
+      navigator.clipboard.writeText(lessonCode.referenceCode);
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 2000);
     }
@@ -603,26 +722,43 @@ export default function AlgorithmLab() {
 
             {!authored && <LessonExplanationPanel lessonId={currentLesson.id} />}
 
-            {/* C++ Code Showcase */}
+            {/* Multi-Language Code Showcase */}
             {(!authored || codingTask) && <section className={styles.codeCard}>
-              <div className={styles.codeHeader}>
+              <div className={styles.codeHeader} style={{ flexWrap: "wrap", gap: "10px" }}>
                 <div className={styles.codeBadge}>
                   <Code2 size={16} />
-                  <span>C++ IMPLEMENTATION</span>
+                  <span>{lessonCode.title}</span>
                 </div>
 
-                <button
-                  type="button"
-                  className={styles.copyCodeBtn}
-                  onClick={handleCopyCode}
-                >
-                  {copiedCode ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
-                  <span>{copiedCode ? "Copied!" : "Copy C++ Code"}</span>
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <div className={styles.langSwitcher} role="tablist" aria-label="Reference code language">
+                    {ALGO_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedLanguage === lang.id}
+                        className={`${styles.langTab} ${selectedLanguage === lang.id ? styles.langTabActive : ""}`}
+                        onClick={() => handleLanguageChange(lang.id)}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={styles.copyCodeBtn}
+                    onClick={handleCopyCode}
+                  >
+                    {copiedCode ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
+                    <span>{copiedCode ? "Copied!" : `Copy ${lessonCode.label} Code`}</span>
+                  </button>
+                </div>
               </div>
 
               <pre className={styles.codeBlock}>
-                <code>{currentLesson.cppCode}</code>
+                <code>{lessonCode.referenceCode}</code>
               </pre>
             </section>}
           </div>
@@ -699,15 +835,31 @@ export default function AlgorithmLab() {
 
             {/* Interactive Code Playground */}
             {(!authored || codingTask) && <section className={styles.playgroundCard}>
-              <div className={styles.playgroundHeader}>
+              <div className={styles.playgroundHeader} style={{ flexWrap: "wrap", gap: "10px" }}>
                 <div className={styles.playgroundTag}>
                   <Terminal size={15} />
-                  <span>Write & Test Your Algorithm (C++ Playground)</span>
+                  <span>Write & Test Your Algorithm ({lessonCode.label} Playground)</span>
                 </div>
-                <span style={{ fontSize: "11px", color: "#34d399", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span style={{ width: "7px", height: "7px", borderRadius: "50%", background: "#10b981", display: "inline-block" }} />
-                  ONLINE JUDGE
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <div className={styles.langSwitcher} role="tablist" aria-label="Editor language">
+                    {ALGO_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedLanguage === lang.id}
+                        className={`${styles.langTab} ${selectedLanguage === lang.id ? styles.langTabActive : ""}`}
+                        onClick={() => handleLanguageChange(lang.id)}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span style={{ fontSize: "11px", color: "#34d399", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span style={{ width: "7px", height: "7px", borderRadius: "50%", background: "#10b981", display: "inline-block" }} />
+                    ONLINE JUDGE
+                  </span>
+                </div>
               </div>
 
               {codingTask && <div className={styles.youthAnalogyCard}>
@@ -723,10 +875,14 @@ export default function AlgorithmLab() {
               <div className={styles.editorWrap}>
                 <Editor
                   height="220px"
-                  language="cpp"
+                  language={lessonCode.monaco}
                   theme="vs-dark"
                   value={userCode}
-                  onChange={(val) => setUserCode(val || "")}
+                  onChange={(val) => {
+                    const next = val || "";
+                    draftsRef.current[`${currentLesson.id}:${selectedLanguage}`] = next;
+                    setUserCode(next);
+                  }}
                   options={{
                     minimap: { enabled: false },
                     fontSize: 13,
@@ -756,9 +912,28 @@ export default function AlgorithmLab() {
                     gap: "3px",
                   }}
                 >
-                  <strong style={{ color: "#38bdf8", fontSize: "10px", letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                    Sample Run Harness (Real C++ Compile &amp; Execution)
-                  </strong>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ color: "#38bdf8", fontSize: "10px", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                      Optional Sample Test ({lessonCode.label})
+                    </strong>
+                    <button
+                      type="button"
+                      disabled={isRunningCode || isSubmittingCode}
+                      onClick={handleRunSample}
+                      style={{
+                        border: "1px solid rgba(56, 189, 248, 0.4)",
+                        background: "rgba(14, 165, 233, 0.14)",
+                        color: "#7dd3fc",
+                        borderRadius: "6px",
+                        padding: "3px 8px",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        cursor: isRunningCode || isSubmittingCode ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      Run Sample
+                    </button>
+                  </div>
                   <span style={{ fontFamily: "'Fira Code', monospace", color: "#e2e8f0" }}>
                     {activeSampleInfo.call} → expected: <strong style={{ color: "#34d399" }}>{activeSampleInfo.expected}</strong>
                   </span>
@@ -774,7 +949,7 @@ export default function AlgorithmLab() {
                   style={needsInput ? { borderColor: "rgba(56, 189, 248, 0.5)", background: "rgba(14, 165, 233, 0.12)", color: "#38bdf8" } : {}}
                 >
                   {showCustomInput || needsInput ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  <span>{needsInput ? "Program Input (cin >>) Detected - stdin" : "Custom Input (stdin)"}</span>
+                  <span>{needsInput ? "Program Input (stdin) Detected" : "Custom Input (stdin)"}</span>
                 </button>
                 {(showCustomInput || needsInput) && (
                   <textarea
@@ -835,16 +1010,22 @@ export default function AlgorithmLab() {
                 <div
                   className={styles.testResultConsole}
                   style={{
-                    borderColor: codeRunOutput.success ? "#10b981" : "#f43f5e",
+                    borderColor: codeRunOutput.waitingForInput
+                      ? "#38bdf8"
+                      : codeRunOutput.success
+                        ? "#10b981"
+                        : "#f43f5e",
                   }}
                 >
                   <div className={styles.consoleStatusRow}>
                     <span
-                      className={`${styles.consoleBadge} ${codeRunOutput.success
-                        ? styles.badgeSuccess
-                        : codeRunOutput.status === "TIME_LIMIT_EXCEEDED"
-                          ? styles.badgeWarn
-                          : styles.badgeError
+                      className={`${styles.consoleBadge} ${codeRunOutput.waitingForInput
+                        ? styles.badgeWarn
+                        : codeRunOutput.success
+                          ? styles.badgeSuccess
+                          : codeRunOutput.status === "TIME_LIMIT_EXCEEDED"
+                            ? styles.badgeWarn
+                            : styles.badgeError
                         }`}
                     >
                       {codeRunOutput.status || (codeRunOutput.success ? "SUCCESS" : "ERROR")}
@@ -857,6 +1038,57 @@ export default function AlgorithmLab() {
                       </span>
                     )}
                   </div>
+
+                  {codeRunOutput.waitingForInput && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                      <span style={{ fontSize: "12px", color: "#7dd3fc" }}>
+                        Syntax OK — enter input values (stdin), then press Enter to run:
+                      </span>
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <input
+                          type="text"
+                          autoFocus
+                          value={customInput}
+                          onChange={(e) => setCustomInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleRunCode(customInput);
+                            }
+                          }}
+                          placeholder="e.g. 5 7 (or use Custom Input above for multi-line)"
+                          style={{
+                            flex: 1,
+                            padding: "8px 12px",
+                            background: "#020617",
+                            border: "1px solid rgba(56, 189, 248, 0.45)",
+                            borderRadius: "8px",
+                            color: "#38bdf8",
+                            fontFamily: "'Fira Code', monospace",
+                            fontSize: "12px",
+                            outline: "none",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRunCode(customInput)}
+                          style={{
+                            padding: "0 12px",
+                            borderRadius: "8px",
+                            border: 0,
+                            background: "linear-gradient(135deg, #2563eb, #0ea5e9)",
+                            color: "#fff",
+                            fontSize: "11px",
+                            fontWeight: 800,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          Send &amp; Run
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {codeRunOutput.compileError && (
                     <div style={{ color: "#fda4af", whiteSpace: "pre-wrap", fontSize: "12px" }}>

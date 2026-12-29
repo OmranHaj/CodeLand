@@ -22,4 +22,9 @@ export class AiJudgeDto {
   @IsString()
   @IsOptional()
   levelId?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(32)
+  language?: string;
 }

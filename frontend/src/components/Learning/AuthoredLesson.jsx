@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2, Play } from "lucide-react";
-import { runCustomCode } from "../../services/judgeService";
+import { runVsCodeStyle } from "../../services/judgeService";
 import { recordLessonCompletion } from "../../services/learningContentService";
 import { AUTHORED_LESSON } from "../../services/authoredLesson";
 import CustomVisualization from "./CustomVisualization";
@@ -28,18 +28,28 @@ function SelfCheck({ block, onPassed }) {
 
 function Practice({ block }) {
   const [code, setCode] = useState(block.starterCode || "");
+  const [stdin, setStdin] = useState(block.customInput || "");
+  const [waitingForInput, setWaitingForInput] = useState(false);
   const [output, setOutput] = useState(null);
   const [rendered, setRendered] = useState(null);
   const [busy, setBusy] = useState(false);
   const language = block.language || "javascript";
   const visual = language === "html" || language === "css";
-  async function run() {
+  async function run(overrideInput = null) {
     if (busy) return;
     if (visual) { setRendered(code); return; }
-    setBusy(true); setOutput(null);
+    setBusy(true); setOutput(null); setWaitingForInput(false);
     try {
-      const result = await runCustomCode({ code, language, customInput: block.customInput || "" });
-      const value = result.output ?? result.stdout ?? result.error ?? result.stderr ?? "";
+      const result = await runVsCodeStyle({ code, language, customInput: stdin, overrideInput });
+      if (result.status === "WAITING_FOR_INPUT") {
+        setWaitingForInput(true);
+        setOutput({
+          text: `${result.stdout ? `${result.stdout}\n` : ""}Syntax OK — enter input (stdin) below and press Enter to run.`,
+          matches: null,
+        });
+        return;
+      }
+      const value = result.stdout || result.compileError || result.stderr || result.error || "";
       const resultText = Array.isArray(value) ? value.join("\n") : String(value);
       setOutput({ text: resultText, matches: block.expectedOutput ? resultText.trim() === block.expectedOutput.trim() : null });
     } catch (error) {
@@ -48,12 +58,14 @@ function Practice({ block }) {
   }
   return <div className="authored-practice">
     <p className="authored-prose">{block.content}</p>
-    <label>Code ({language})<textarea value={code} rows={8} spellCheck={false} onChange={(event) => { setCode(event.target.value); setOutput(null); }} /></label>
-    {block.customInput && !visual && <pre>Input: {block.customInput}</pre>}
-    <button type="button" className="cl-btn-run" disabled={busy} onClick={run}>
-      {busy ? <Loader2 size={15} className="cl-btn-spin" /> : <Play size={15} fill="currentColor" />}
-      {busy ? "Running..." : visual ? "Preview" : "Run"}
-    </button>
+    <label>Code ({language})<textarea value={code} rows={8} spellCheck={false} onChange={(event) => { setCode(event.target.value); setOutput(null); setWaitingForInput(false); }} /></label>
+    {!visual && <label>Input / stdin (optional)<textarea value={stdin} rows={2} spellCheck={false} placeholder="Enter input values (stdin)..." onChange={(event) => setStdin(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && waitingForInput && !event.shiftKey) { event.preventDefault(); run(stdin); } }} /></label>}
+    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+      <button type="button" className="cl-btn-run" disabled={busy} onClick={() => run()}>
+        {busy ? <Loader2 size={15} className="cl-btn-spin" /> : <Play size={15} fill="currentColor" />}
+        {busy ? "Running..." : visual ? "Preview" : waitingForInput ? "Send & Run" : "Run"}
+      </button>
+    </div>
     {rendered !== null && visual && <CustomVisualization block={{ title: "Practice preview", html: language === "html" ? rendered : '<div class="demo">CodeLand preview</div>', css: language === "css" ? rendered : "" }} />}
     {output && <><pre role="status">{output.text || "(No output)"}</pre>{output.matches !== null && <p>{output.matches ? "Output matches the example." : "Output differs from the example."}</p>}</>}
   </div>;

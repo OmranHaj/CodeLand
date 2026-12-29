@@ -62,6 +62,7 @@ import {
   submitArenaSolution,
   xpAfterHint,
 } from "../../services/arenaProblemService";
+import { runVsCodeStyle } from "../../services/judgeService";
 
 
 
@@ -2024,6 +2025,8 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(null); // "run" | "submit" | null
   const [terminalLogs, setTerminalLogs] = useState([]);
+  const [customInput, setCustomInput] = useState("");
+  const [waitingForInput, setWaitingForInput] = useState(false);
   const [activeTab, setActiveTab] = useState("description"); // "description" | "vectors" | "hint"
   const [copiedCode, setCopiedCode] = useState(false);
   const [hintConfirm, setHintConfirm] = useState(false);
@@ -2098,6 +2101,8 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
 
   useEffect(() => {
     setTerminalLogs([]);
+    setCustomInput("");
+    setWaitingForInput(false);
     setChapterSeconds(0);
     setHintConfirm(false);
     setHintError("");
@@ -2197,8 +2202,67 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
     );
 
   // Run = examples only (no XP). Submit = full judging + XP, computed server-side.
+  const handleRunVsCode = async (overrideInput = null) => {
+    if (!activeChapter || !code.trim()) return;
+    setBusy("run");
+    setWaitingForInput(false);
+    const langLabel = LANGUAGES.find((l) => l.id === selectedLang)?.label || selectedLang;
+    const logs = [{ type: "info", text: `[${langLabel}] Running code…` }];
+    setTerminalLogs([...logs]);
+
+    try {
+      const res = await runVsCodeStyle({
+        code,
+        language: selectedLang,
+        customInput,
+        overrideInput,
+      });
+
+      if (res.status === "WAITING_FOR_INPUT") {
+        if (res.stdout) logs.push({ type: "info", text: res.stdout });
+        logs.push({
+          type: "warning",
+          text: "Syntax OK — enter input (stdin) below and press Enter to run.",
+        });
+        setWaitingForInput(true);
+        setTerminalLogs(logs);
+        return;
+      }
+
+      if (res.status === "COMPILATION_ERROR") {
+        logs.push({ type: "error", text: `✗ Syntax / Compilation Error:` });
+        logs.push({ type: "error", text: res.compileError || res.stderr || "Compilation failed." });
+        shake();
+      } else if (res.status === "TIME_LIMIT_EXCEEDED") {
+        logs.push({ type: "error", text: "✗ Time Limit Exceeded" });
+        shake();
+      } else if (res.status !== "SUCCESS") {
+        logs.push({ type: "error", text: `✗ Runtime Error:` });
+        logs.push({ type: "error", text: res.stderr || "Execution failed." });
+        shake();
+      } else {
+        logs.push({
+          type: "success",
+          text: `✓ Executed successfully${res.executionTime ? ` (${res.executionTime})` : ""}`,
+        });
+        logs.push({
+          type: res.stdout ? "pass" : "info",
+          text: res.stdout || "(No output)",
+        });
+      }
+      setTerminalLogs(logs);
+    } catch (err) {
+      logs.push({ type: "error", text: err?.message || "Unable to reach execution service." });
+      setTerminalLogs(logs);
+      shake();
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleExecute = async (isSubmission = false) => {
     if (!activeChapter || !code.trim()) return;
+    setWaitingForInput(false);
     setBusy(isSubmission ? "submit" : "run");
     const langLabel = LANGUAGES.find((l) => l.id === selectedLang)?.label || selectedLang;
     const logs = [
@@ -2916,6 +2980,51 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                   <span>{busy === "submit" ? "Running your code on the examples and the hidden tests…" : "Compiling and running…"}</span>
                 </div>
               )}
+              {waitingForInput && !busy && (
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", padding: "8px 10px", marginTop: "6px", borderTop: "1px solid rgba(56, 189, 248, 0.25)" }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={customInput}
+                    onChange={(e) => setCustomInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleRunVsCode(customInput);
+                      }
+                    }}
+                    placeholder="Enter stdin values, then press Enter (e.g. 5 7)"
+                    style={{
+                      flex: 1,
+                      padding: "7px 10px",
+                      background: "#020617",
+                      border: "1px solid rgba(56, 189, 248, 0.45)",
+                      borderRadius: "7px",
+                      color: "#38bdf8",
+                      fontFamily: "'Fira Code', monospace",
+                      fontSize: "12px",
+                      outline: "none",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRunVsCode(customInput)}
+                    style={{
+                      padding: "7px 12px",
+                      borderRadius: "7px",
+                      border: 0,
+                      background: "linear-gradient(135deg, #2563eb, #0ea5e9)",
+                      color: "#fff",
+                      fontSize: "11px",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Send &amp; Run
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -2952,7 +3061,7 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
               <button
                 type="button"
                 disabled={isRunning || !(isStudent || isAdmin) || !activeChapter || !code.trim()}
-                onClick={() => handleExecute(false)}
+                onClick={() => handleRunVsCode()}
                 className="cl-btn-run"
               >
                 {busy === "run" ? (
@@ -2961,6 +3070,26 @@ export default function ContestStoryArena({ onContestComplete, onProgress, user,
                   <Play size={15} fill="currentColor" />
                 )}
                 {busy === "run" ? "Running..." : "Run"}
+              </button>
+              <button
+                type="button"
+                disabled={isRunning || !(isStudent || isAdmin) || !activeChapter || !code.trim()}
+                onClick={() => handleExecute(false)}
+                style={{
+                  height: "40px",
+                  padding: "0 14px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(148, 163, 184, 0.25)",
+                  background: "rgba(15, 23, 42, 0.65)",
+                  color: "#cbd5e1",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  cursor: isRunning || !(isStudent || isAdmin) || !activeChapter || !code.trim() ? "not-allowed" : "pointer",
+                  whiteSpace: "nowrap",
+                }}
+                title="Run against the problem's visible examples"
+              >
+                Examples
               </button>
               <button
                 type="button"
